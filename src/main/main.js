@@ -1,0 +1,598 @@
+'use strict';
+
+// Nod's main process. It runs the local approval server, shows the card when an agent asks
+// for permission, and waits in the tray (the menu bar on macOS) the rest of the time.
+
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  nativeTheme,
+  screen,
+  session,
+  shell,
+} = require('electron');
+
+const brand = require('../core/brand');
+const { loadConfig, saveConfig, configPath, POSITIONS, THEMES } = require('../core/config');
+const { NodServer } = require('../core/server');
+const { Controller, ARM_MS } = require('../core/controller');
+const { cardBounds, WINDOW_WIDTH } = require('../core/layout');
+const { keyLabel } = require('../core/keys');
+const { demoPayloads } = require('../core/demo');
+const { NodTray } = require('./tray');
+const agents = require('./agents');
+
+const ROOT = path.join(__dirname, '..', '..');
+const PAGE = path.join(ROOT, 'src', 'renderer', 'index.html');
+const PRELOAD = path.join(ROOT, 'src', 'preload', 'preload.js');
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
+const DEBUG = Boolean(process.env.NOD_DEBUG);
+const DEMO_SEQUENCE = ['claude-bash', 'codex-patch', 'codex-push'];
+const POSITION_LABELS = {
+  'top-right': 'Top right',
+  'top-center': 'Top center',
+  'bottom-right': 'Bottom right',
+  'bottom-center': 'Bottom center',
+};
+const THEME_LABELS = { system: 'Match system', dark: 'Dark', light: 'Light' };
+
+const log = (...args) => {
+  if (DEBUG) console.log('[nod]', ...args);
+};
+
+// NOD_HOME keeps everything (config and browser data) in one folder: handy for tests and
+// for running a second, separate copy.
+if (process.env.NOD_HOME) app.setPath('userData', path.join(path.resolve(process.env.NOD_HOME), 'electron'));
+
+let config;
+let server;
+let controller;
+let tray = null;
+let win = null;
+let windowReady = false;
+let visible = false;
+let lastHeight = 0;
+let displayId = null;
+let serverError = null;
+let shortcuts = { allow: false, deny: false };
+let stopping = false;
+
+// ---------- the card window ----------
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: WINDOW_WIDTH,
+    height: 240,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    acceptFirstMouse: true,
+    title: brand.name,
+    ...(IS_MAC ? { type: 'panel' } : IS_WIN ? { type: 'toolbar' } : {}),
+    webPreferences: {
+      preload: PRELOAD,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      backgroundThrottling: false,
+      autoplayPolicy: 'no-user-gesture-required',
+      zoomFactor: 1,
+      devTools: DEBUG,
+    },
+  });
+  win.setAlwaysOnTop(true, IS_MAC ? 'floating' : 'screen-saver');
+  if (IS_MAC) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.webContents.on('did-finish-load', () => win.webContents.setVisualZoomLevelLimits(1, 1));
+  win.webContents.on('render-process-gone', (_event, details) => {
+    log('renderer gone', details.reason);
+    windowReady = false;
+    hideWindow();
+    if (win && !win.isDestroyed()) win.loadFile(PAGE);
+  });
+  win.on('closed', () => {
+    win = null;
+    windowReady = false;
+    visible = false;
+  });
+  win.loadFile(PAGE);
+}
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed() && windowReady) win.webContents.send(channel, payload);
+}
+
+function displayById(id) {
+  return screen.getAllDisplays().find((d) => d.id === id) || screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+}
+
+function placeWindow(display = displayById(displayId)) {
+  if (!win || !lastHeight) return;
+  const bounds = cardBounds({ position: config.ui.position, workArea: display.workArea, height: lastHeight });
+  win.setBounds(bounds, false);
+  log('bounds', JSON.stringify(bounds), 'scale', display.scaleFactor);
+}
+
+/** Shows the card on the screen you're working on, without taking focus from your app. */
+function showWindow() {
+  if (!win || visible) return;
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  displayId = display.id;
+  placeWindow(display);
+  win.showInactive();
+  win.setAlwaysOnTop(true, IS_MAC ? 'floating' : 'screen-saver');
+  visible = true;
+  send('nod:visible', true);
+}
+
+function hideWindow() {
+  if (!win || !visible) return;
+  win.hide();
+  visible = false;
+  send('nod:visible', false);
+}
+
+/** The page reports the height it needs; 0 means it has nothing to show. */
+function onSize(height) {
+  if (height <= 0) {
+    lastHeight = 0;
+    hideWindow();
+    return;
+  }
+  lastHeight = height;
+  if (visible) placeWindow();
+  else if (controller.size > 0) showWindow();
+}
+
+function rendererSettings() {
+  return {
+    position: config.ui.position,
+    sound: config.ui.sound,
+    shortcuts: {
+      allow: shortcuts.allow ? keyLabel(config.ui.allowKey) : null,
+      deny: shortcuts.deny ? keyLabel(config.ui.denyKey) : null,
+    },
+    armMs: ARM_MS,
+  };
+}
+
+function pushState() {
+  send('nod:state', { cards: controller.cards(), settings: rendererSettings() });
+}
+
+/** Messages count only if they come from our own page in our own window. */
+function fromCard(event) {
+  const frame = event.senderFrame;
+  return Boolean(win) && event.sender === win.webContents && Boolean(frame) && frame.parent === null && frame.url.startsWith('file:');
+}
+
+function wireIpc() {
+  ipcMain.on('nod:ready', (event) => {
+    if (!fromCard(event)) return;
+    windowReady = true;
+    send('nod:visible', visible);
+    pushState();
+  });
+  ipcMain.on('nod:size', (event, height) => {
+    if (fromCard(event)) onSize(Number(height) || 0);
+  });
+  ipcMain.on('nod:shown', (event, id) => {
+    if (fromCard(event)) controller.markShown(String(id));
+  });
+  ipcMain.on('nod:decide', (event, message) => {
+    if (!fromCard(event) || !message || typeof message !== 'object') return;
+    decide(String(message.id), String(message.action));
+  });
+}
+
+function decide(id, action) {
+  const result = controller.decide(id, action);
+  log('decide', action, result);
+  return result;
+}
+
+// ---------- global shortcuts (only while a card is waiting) ----------
+
+function register(accelerator, action) {
+  try {
+    return globalShortcut.register(accelerator, () => {
+      const top = controller.top();
+      if (top) decide(top.id, action);
+    });
+  } catch {
+    return false;
+  }
+}
+
+function unregisterShortcuts() {
+  if (shortcuts.allow) globalShortcut.unregister(config.ui.allowKey);
+  if (shortcuts.deny) globalShortcut.unregister(config.ui.denyKey);
+  shortcuts = { allow: false, deny: false };
+}
+
+function updateShortcuts() {
+  const want = config.ui.shortcuts && controller.size > 0;
+  const active = shortcuts.allow || shortcuts.deny;
+  if (want && !active) {
+    shortcuts = { allow: register(config.ui.allowKey, 'allow'), deny: register(config.ui.denyKey, 'deny') };
+    if (!shortcuts.allow || !shortcuts.deny) log('a shortcut is taken by another app');
+  } else if (!want && active) {
+    unregisterShortcuts();
+  }
+}
+
+// ---------- settings ----------
+
+function persist() {
+  config = saveConfig(config);
+}
+
+function setUi(patch) {
+  config.ui = { ...config.ui, ...patch };
+  persist();
+}
+
+function setPaused(paused) {
+  setUi({ paused });
+  server.setPaused(paused);
+  if (paused) controller.releaseAll();
+  tray.refresh();
+}
+
+function setPosition(position) {
+  setUi({ position });
+  if (visible) placeWindow();
+  pushState();
+}
+
+function setTheme(theme) {
+  setUi({ theme });
+  nativeTheme.themeSource = theme;
+}
+
+function setShortcuts(on) {
+  if (!on) unregisterShortcuts();
+  setUi({ shortcuts: on });
+  updateShortcuts();
+  pushState();
+}
+
+// ---------- demo ----------
+
+/** Sends sample requests through the real server, exactly as an agent would. */
+function showDemo(names = DEMO_SEQUENCE) {
+  const all = demoPayloads(process.platform);
+  names.forEach((name, i) => {
+    const demo = all.find((d) => d.name === name);
+    if (!demo) return;
+    setTimeout(() => {
+      const body = JSON.stringify(demo.payload);
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port: server.port,
+          method: 'POST',
+          path: `/v1/hooks/${demo.agent}`,
+          agent: false,
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(body),
+            Authorization: `Bearer ${config.token}`,
+          },
+        },
+        (res) => res.resume(),
+      );
+      req.on('error', () => {});
+      req.end(body);
+    }, i * 450);
+  });
+}
+
+// ---------- tray ----------
+
+function trayStatus() {
+  const count = controller ? controller.size : 0;
+  if (serverError) return { state: 'paused', tooltip: `${brand.name}: ${serverError}`, count: 0 };
+  if (config.ui.paused) return { state: 'paused', tooltip: `${brand.name} is paused`, count: 0 };
+  if (count) return { state: 'alert', tooltip: `${brand.name}: ${count} waiting`, count };
+  return { state: 'normal', tooltip: `${brand.name}: listening`, count: 0 };
+}
+
+function agentItem(label, state, installed, connect, disconnect) {
+  if (state === 'on') return { label: `${label}: connected`, type: 'checkbox', checked: true, click: disconnect };
+  if (state === 'outdated') return { label: `${label}: reconnect`, type: 'checkbox', checked: false, click: connect };
+  if (!installed) return { label: `${label}: not found`, enabled: false };
+  return { label: `Connect ${label}`, type: 'checkbox', checked: false, click: connect };
+}
+
+function after(promise) {
+  promise.then(() => tray.refresh()).catch((err) => log(err));
+}
+
+function trayMenu() {
+  const status = agents.status(config);
+  const waiting = controller.size;
+  const headline = serverError
+    ? serverError
+    : config.ui.paused
+      ? 'Paused: agents ask you directly'
+      : waiting
+        ? `${waiting} waiting for you`
+        : 'Listening for permission requests';
+  const allowKey = keyLabel(config.ui.allowKey);
+  const denyKey = keyLabel(config.ui.denyKey);
+  return [
+    { label: `${brand.name} ${app.getVersion()}`, enabled: false },
+    { label: headline, enabled: false },
+    { type: 'separator' },
+    {
+      label: 'Pause',
+      type: 'checkbox',
+      checked: config.ui.paused,
+      enabled: !serverError,
+      click: (item) => setPaused(item.checked),
+    },
+    { label: 'Show a demo', enabled: !serverError && !config.ui.paused, click: () => showDemo() },
+    { type: 'separator' },
+    agentItem(
+      'Claude Code',
+      status.claude,
+      status.installed.claude,
+      () => after(agents.connectClaude(config)),
+      () => after(agents.disconnectClaude()),
+    ),
+    agentItem(
+      'Codex',
+      status.codex,
+      status.installed.codex,
+      () => after(agents.connectCodex()),
+      () => after(agents.disconnectCodex()),
+    ),
+    { type: 'separator' },
+    {
+      label: 'Position',
+      submenu: POSITIONS.map((p) => ({
+        label: POSITION_LABELS[p],
+        type: 'radio',
+        checked: config.ui.position === p,
+        click: () => setPosition(p),
+      })),
+    },
+    {
+      label: 'Appearance',
+      submenu: THEMES.map((t) => ({
+        label: THEME_LABELS[t],
+        type: 'radio',
+        checked: config.ui.theme === t,
+        click: () => setTheme(t),
+      })),
+    },
+    { label: 'Sound', type: 'checkbox', checked: config.ui.sound, click: (item) => (setUi({ sound: item.checked }), pushState()) },
+    {
+      label: `Shortcuts (${allowKey} allow, ${denyKey} deny)`,
+      type: 'checkbox',
+      checked: config.ui.shortcuts,
+      click: (item) => setShortcuts(item.checked),
+    },
+    ...(app.isPackaged && process.platform !== 'linux'
+      ? [
+          {
+            label: 'Open at login',
+            type: 'checkbox',
+            checked: app.getLoginItemSettings().openAtLogin,
+            click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }),
+          },
+        ]
+      : []),
+    { type: 'separator' },
+    { label: 'Show settings file', click: () => shell.showItemInFolder(configPath()) },
+    ...(brand.repoUrl ? [{ label: 'Source code', click: () => shell.openExternal(brand.repoUrl) }] : []),
+    { type: 'separator' },
+    { label: `Quit ${brand.name}`, click: () => app.quit() },
+  ];
+}
+
+// ---------- startup ----------
+
+function harden() {
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-navigate', (event) => event.preventDefault());
+    contents.on('will-attach-webview', (event) => event.preventDefault());
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  });
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+}
+
+function checkHealth(port, token) {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { host: '127.0.0.1', port, path: '/v1/health', agent: false, timeout: 1500, headers: { Authorization: `Bearer ${token}` } },
+      (res) => {
+        let text = '';
+        res.on('data', (c) => (text += c));
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(text).app === brand.id);
+          } catch {
+            resolve(false);
+          }
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(false));
+  });
+}
+
+async function explainPortInUse() {
+  const ours = await checkHealth(config.port, config.token);
+  const detail = ours
+    ? `Another copy of ${brand.name} is already answering on port ${config.port}. Quit it first, then start ${brand.name} again.`
+    : `Another program is using port ${config.port}, which ${brand.name} listens on.\n\n` +
+      `Pick a free port by changing "port" in:\n${configPath()}\n\n` +
+      `Then restart ${brand.name} and reconnect your agents from the ${IS_MAC ? 'menu bar' : 'tray'} icon.`;
+  agents.bringForward();
+  dialog.showMessageBox({ type: 'warning', title: brand.name, message: `${brand.name} can't listen for requests`, detail, noLink: true });
+  return `Port ${config.port} is busy`;
+}
+
+async function welcome() {
+  agents.bringForward();
+  const found = agents.status(config).installed;
+  const place = IS_MAC ? 'menu bar' : 'system tray';
+  const options = [
+    ...(found.claude ? [{ label: 'Connect Claude Code', run: () => agents.connectClaude(config) }] : []),
+    ...(found.codex ? [{ label: 'Connect Codex', run: () => agents.connectCodex() }] : []),
+    { label: 'Show a demo', run: async () => showDemo() },
+    { label: 'Later', run: async () => {} },
+  ];
+  const { response } = await dialog.showMessageBox({
+    type: 'info',
+    title: `Welcome to ${brand.name}`,
+    message: `${brand.name} is running in your ${place}`,
+    detail:
+      'When Claude Code or Codex needs your permission, a card pops up on whatever screen you are working on. ' +
+      'Allow or deny it there, without switching windows.\n\n' +
+      `Connect an agent to start. You can do this any time from the ${place} icon.`,
+    buttons: options.map((o) => o.label),
+    defaultId: 0,
+    cancelId: options.length - 1,
+    noLink: true,
+  });
+  await options[response].run();
+  tray.refresh();
+}
+
+async function start() {
+  if (IS_WIN) app.setAppUserModelId('dev.nod.desktop');
+  if (IS_MAC) app.dock?.hide();
+  Menu.setApplicationMenu(IS_MAC ? Menu.buildFromTemplate([{ role: 'editMenu' }]) : null);
+  harden();
+
+  const firstRun = !fs.existsSync(configPath());
+  config = loadConfig();
+  try {
+    agents.refreshBridge();
+  } catch (err) {
+    log('could not update the Codex bridge', err);
+  }
+  nativeTheme.themeSource = config.ui.theme;
+
+  server = new NodServer({
+    port: config.port,
+    token: config.token,
+    version: app.getVersion(),
+    maxHoldMs: (config.hookTimeoutSec + 30) * 1000,
+  });
+  server.setPaused(config.ui.paused);
+  server.on('error', (err) => log('server error', err));
+  server.on('request', ({ agent, payload }) => {
+    log('request', agent, payload?.hook_event_name, payload?.tool_name);
+    // Full payloads include commands and paths, so they're logged only when asked for.
+    if (process.env.NOD_DEBUG_PAYLOADS) log('payload', JSON.stringify(payload));
+  });
+  server.on('cancel', ({ reason }) => log('cancel', reason));
+  controller = new Controller({ server, timeoutMs: config.hookTimeoutSec * 1000 });
+  controller.on('outcome', (outcome) => send('nod:outcome', outcome));
+  controller.on('change', () => {
+    updateShortcuts();
+    pushState();
+    tray?.refresh();
+  });
+
+  wireIpc();
+  createWindow();
+  tray = new NodTray({ menu: trayMenu, status: trayStatus });
+
+  try {
+    await server.start();
+    log(`listening on 127.0.0.1:${server.port}`);
+  } catch (err) {
+    serverError = err.code === 'EADDRINUSE' ? await explainPortInUse() : `Could not start: ${err.message}`;
+  }
+  tray.refresh();
+
+  nativeTheme.on('updated', () => tray.refresh());
+  screen.on('display-metrics-changed', () => visible && placeWindow());
+  screen.on('display-removed', () => visible && placeWindow(screen.getDisplayNearestPoint(screen.getCursorScreenPoint())));
+
+  if (process.argv.includes('--demo')) showDemo();
+  else if (firstRun && !serverError) welcome().catch((err) => log(err));
+}
+
+// With NOD_DEBUG set, the end-to-end test builds and clicks the real tray menu through the
+// main-process inspector.
+function outline(menu) {
+  return menu.items.map((item) => ({
+    label: item.label,
+    type: item.type,
+    checked: item.checked,
+    enabled: item.enabled,
+    ...(item.submenu ? { submenu: outline(item.submenu) } : {}),
+  }));
+}
+
+function findItem(menu, label) {
+  for (const item of menu.items) {
+    if (item.label === label) return item;
+    const inner = item.submenu && findItem(item.submenu, label);
+    if (inner) return inner;
+  }
+  return null;
+}
+
+if (DEBUG) {
+  global.nodDebug = {
+    menu: () => outline(Menu.buildFromTemplate(trayMenu())),
+    click: (label) => {
+      const item = findItem(Menu.buildFromTemplate(trayMenu()), label);
+      if (item) item.click();
+      return Boolean(item);
+    },
+    status: () => trayStatus(),
+    codexCommand: () => agents.bridgeCommand(),
+  };
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => tray?.popUp());
+  app.on('window-all-closed', () => {
+    /* stay in the tray */
+  });
+  app.on('will-quit', (event) => {
+    globalShortcut.unregisterAll();
+    if (stopping || !server) return;
+    // Hand every waiting request back to its agent before the server closes.
+    event.preventDefault();
+    stopping = true;
+    controller?.releaseAll();
+    Promise.race([server.stop(), new Promise((resolve) => setTimeout(resolve, 1500))]).finally(() => {
+      tray?.destroy();
+      app.quit();
+    });
+  });
+  app.whenReady().then(start, (err) => {
+    console.error(err);
+    app.exit(1);
+  });
+}

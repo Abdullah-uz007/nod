@@ -1,0 +1,563 @@
+'use strict';
+
+// The card UI. It only displays what the main process sends and reports clicks back.
+// Every piece of agent text is inserted with textContent, never as HTML.
+
+(() => {
+  const api = window.nod;
+  const { icon } = window.NodIcons;
+  const stack = document.getElementById('stack');
+  const live = document.getElementById('live');
+
+  const OUTCOMES = {
+    allowed: { tone: 'ok', icon: 'check', text: () => 'Allowed', sub: (agent) => `${agent} is continuing` },
+    always: { tone: 'ok', icon: 'check', text: () => 'Always allowed', sub: (agent, hint) => hint || "Won't ask again" },
+    denied: { tone: 'deny', icon: 'x', text: () => 'Denied', sub: (agent) => `${agent} will try another way` },
+    deferred: { tone: 'neutral', icon: 'back', text: (agent) => `Passed to ${agent}`, sub: () => 'Answer it there' },
+    elsewhere: { tone: 'neutral', icon: 'check', text: (agent) => `Handled in ${agent}` },
+    expired: { tone: 'neutral', icon: 'clock', text: () => 'Timed out', sub: (agent) => `${agent} will ask you directly` },
+  };
+
+  let settings = {
+    position: 'bottom-right',
+    sound: true,
+    shortcuts: null,
+    armMs: { normal: 600, danger: 1200 },
+    capture: false,
+  };
+  let cards = [];
+  let shownId = null;
+  let busy = false;
+  let pendingState = null;
+  let armTimer = 0;
+  let lastHeight = -1;
+  const seen = new Set();
+
+  // ---------- small DOM helpers ----------
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = String(text);
+    return node;
+  }
+
+  function lowerFirst(s) {
+    return s ? s[0].toLowerCase() + s.slice(1) : s;
+  }
+
+  function announce(message) {
+    live.textContent = '';
+    requestAnimationFrame(() => {
+      live.textContent = message;
+    });
+  }
+
+  // ---------- command highlighting ----------
+
+  const TOKEN = /(\s+)|("(?:[^"\\]|\\.)*"?|'[^']*'?)|(&&|\|\||[|;&<>]+)|(\$\{?[A-Za-z_][\w:]*\}?|%\w+%)|([^\s"'|;&<>]+)/g;
+
+  function highlight(text) {
+    const frag = document.createDocumentFragment();
+    let expectCommand = true;
+    for (const match of text.matchAll(TOKEN)) {
+      const [token, space, quoted, operator, variable, word] = match;
+      if (space) {
+        frag.append(space);
+        if (space.includes('\n')) expectCommand = true;
+        continue;
+      }
+      let cls = 'tk-arg';
+      if (operator) {
+        cls = 'tk-op';
+        expectCommand = true;
+      } else if (quoted) {
+        cls = 'tk-str';
+        expectCommand = false;
+      } else if (variable) {
+        cls = 'tk-var';
+      } else if (word) {
+        if (/^[A-Za-z_]\w*=/.test(word)) cls = 'tk-var';
+        else if (expectCommand) {
+          cls = 'tk-cmd';
+          expectCommand = false;
+        } else if (/^--?[A-Za-z]/.test(word) || /^\/[A-Za-z]$/.test(word)) cls = 'tk-flag';
+      }
+      frag.append(el('span', cls, token));
+    }
+    return frag;
+  }
+
+  // ---------- details ----------
+
+  // Wrapped code lines continue two columns deeper than the line's own indentation,
+  // like soft wrap in an editor, so the structure stays readable in a narrow card.
+  function hang(node, text) {
+    const lead = /^[ \t]*/.exec(text)[0];
+    const cols = Math.min(24, [...lead].reduce((n, ch) => n + (ch === '\t' ? 2 : 1), 0) + 2);
+    node.style.setProperty('--hang', `${cols}ch`);
+    return node;
+  }
+
+  function codeLines(text) {
+    const body = el('div', 'lines');
+    for (const line of String(text).split('\n')) {
+      const row = el('div', 'ln-row');
+      row.append(hang(el('span', 'txt', line === '' ? ' ' : line), line));
+      body.append(row);
+    }
+    return body;
+  }
+
+  function scrollBox(child) {
+    const box = el('div', 'scroll');
+    box.append(child);
+    return box;
+  }
+
+  function fileHead(iconName, display, fullPath, ...extras) {
+    const head = el('div', 'detail-head');
+    head.append(icon(iconName, 13));
+    const path = el('span', 'path');
+    const bdi = el('bdi', null, display);
+    path.append(bdi);
+    path.title = fullPath || display;
+    head.append(path);
+    for (const extra of extras) if (extra) head.append(extra);
+    return head;
+  }
+
+  function counts(added, removed) {
+    if (!added && !removed) return null;
+    const box = el('span', 'counts');
+    if (added) box.append(el('span', 'plus', `+${added}`));
+    if (removed) box.append(el('span', 'minus', `−${removed}`));
+    return box;
+  }
+
+  function diffLines(lines) {
+    const body = el('div', 'diff');
+    for (const line of lines) {
+      const kind = { '+': 'add', '-': 'del', '…': 'gap' }[line.t] || 'ctx';
+      const row = el('div', `dl ${kind}`);
+      const sign = { '+': '+', '-': '−', '…': '⋯' }[line.t] || '';
+      const txt = el('span', 'txt', line.s === '' && kind !== 'gap' ? ' ' : line.s);
+      row.append(el('span', 'sign', sign), kind === 'gap' ? txt : hang(txt, line.s));
+      body.append(row);
+    }
+    return body;
+  }
+
+  function fileTag(status) {
+    const label = { add: 'New', delete: 'Deleted', move: 'Moved' }[status];
+    return label ? el('span', 'tag', label) : null;
+  }
+
+  function diffDetail(d) {
+    const wrap = el('div', 'detail');
+    const files = d.files || [];
+    const name = (f) => (f.movedTo ? `${f.display} → ${f.movedToDisplay}` : f.display);
+    if (files.length === 1) {
+      const f = files[0];
+      wrap.append(fileHead('file', name(f), f.path, fileTag(f.status), counts(f.added, f.removed)));
+      if (f.lines.length) wrap.append(scrollBox(diffLines(f.lines)));
+      return wrap;
+    }
+    const inner = el('div');
+    files.forEach((f, i) => {
+      const head = fileHead('file', name(f), f.path, fileTag(f.status), counts(f.added, f.removed));
+      if (i > 0) head.classList.add('file-sep');
+      inner.append(head);
+      if (f.lines.length) inner.append(diffLines(f.lines));
+    });
+    wrap.append(scrollBox(inner));
+    return wrap;
+  }
+
+  function fileDetail(d) {
+    const wrap = el('div', 'detail');
+    const lines = `${d.lineCount} line${d.lineCount === 1 ? '' : 's'}`;
+    wrap.append(fileHead('file', d.display, d.path, el('span', 'meta', lines)));
+    const body = el('div', 'preview');
+    d.preview.forEach((text, i) => {
+      const row = el('div', 'pl');
+      row.append(el('span', 'ln', i + 1), hang(el('span', 'txt', text === '' ? ' ' : text), text));
+      body.append(row);
+    });
+    if (d.truncated) body.append(el('div', 'more', `${d.lineCount - d.preview.length} more lines`));
+    wrap.append(scrollBox(body));
+    return wrap;
+  }
+
+  function buildDetail(d) {
+    if (!d) return null;
+    switch (d.type) {
+      case 'command': {
+        const wrap = el('div', 'detail');
+        const pre = el('pre', 'code cmd');
+        const prompt = `${{ powershell: 'PS>', cmd: '>' }[d.shell] || '$'} `;
+        // Wrapped lines line up with the command, not the prompt.
+        pre.style.setProperty('--indent', `${prompt.length}ch`);
+        pre.append(el('span', 'prompt', prompt), highlight(d.text));
+        wrap.append(scrollBox(pre));
+        return wrap;
+      }
+      case 'diff':
+        return diffDetail(d);
+      case 'file':
+        return fileDetail(d);
+      case 'path': {
+        const wrap = el('div', 'detail');
+        const head = fileHead('file', d.display, d.path);
+        head.style.borderBottom = '0';
+        wrap.append(head);
+        return wrap;
+      }
+      case 'url': {
+        const wrap = el('div', 'detail');
+        const row = el('div', 'url');
+        const col = el('div');
+        col.append(el('div', 'url-host', d.host || 'Web page'), el('div', 'url-full', d.url));
+        if (d.note) col.append(el('div', 'url-note', d.note));
+        row.append(icon('link', 16), col);
+        wrap.append(row);
+        return wrap;
+      }
+      case 'json': {
+        const wrap = el('div', 'detail');
+        wrap.append(scrollBox(codeLines(d.text)));
+        return wrap;
+      }
+      default: {
+        const wrap = el('div', 'detail');
+        wrap.append(scrollBox(el('p', 'plain', d.text)));
+        return wrap;
+      }
+    }
+  }
+
+  function riskBlock(risk) {
+    if (!risk || risk.level === 'none' || !risk.reasons.length) return null;
+    const box = el('div', 'risk');
+    box.dataset.level = risk.level;
+    risk.reasons.slice(0, 3).forEach((reason, i) => {
+      const line = el('div', `risk-line${i ? ' minor' : ''}`);
+      line.append(icon('alert', 14), el('span', null, reason.text));
+      box.append(line);
+    });
+    return box;
+  }
+
+  // ---------- the card ----------
+
+  function button(className, label, shortcut, onClick) {
+    const node = el('button', className);
+    node.type = 'button';
+    node.append(el('span', null, label));
+    if (shortcut) {
+      node.append(el('span', 'kbd', shortcut));
+      node.setAttribute('aria-keyshortcuts', shortcut.replace(/\s/g, ''));
+    }
+    node.addEventListener('click', onClick);
+    return node;
+  }
+
+  function link(className, iconName, label, onClick) {
+    const node = el('button', `link ${className}`);
+    node.type = 'button';
+    node.append(icon(iconName, 14), el('span', null, label));
+    node.addEventListener('click', onClick);
+    return node;
+  }
+
+  function setCounter(node, total) {
+    const head = node.querySelector('.head');
+    let counter = head.querySelector('.counter');
+    if (total > 1) {
+      if (!counter) {
+        counter = el('span', 'counter');
+        head.append(counter);
+      }
+      counter.textContent = `1 of ${total}`;
+    } else if (counter) {
+      counter.remove();
+    }
+  }
+
+  function buildCard(card, total) {
+    const root = el('section', 'card');
+    root.dataset.id = card.id;
+    root.dataset.agent = card.agent;
+    root.dataset.risk = card.risk.level;
+    root.dataset.agentName = card.agentName;
+    root.setAttribute('role', 'alertdialog');
+    root.setAttribute('aria-modal', 'false');
+    root.setAttribute('aria-labelledby', `t-${card.id}`);
+
+    const head = el('header', 'head');
+    const agent = el('span', 'agent');
+    agent.append(el('span', 'agent-dot'), el('span', null, card.agentName));
+    if (card.model) agent.title = card.model;
+    head.append(agent);
+    if (card.project) {
+      const project = el('span', 'project');
+      project.append(icon('folder', 13), el('span', null, card.project));
+      project.title = card.cwd || card.project;
+      head.append(project);
+    }
+    head.append(el('span', 'spacer'));
+    root.append(head);
+    setCounter(root, total);
+
+    const body = el('div', 'body');
+    const row = el('div', 'title-row');
+    const kind = el('div', 'kind');
+    kind.append(icon(card.kind, 17));
+    const titles = el('div', 'titles');
+    const title = el('h1', 'title', card.title);
+    title.id = `t-${card.id}`;
+    titles.append(title);
+    const sub = card.summary || (card.via ? `via ${card.via}` : null);
+    if (sub) {
+      const summary = el('p', 'summary', sub);
+      summary.id = `d-${card.id}`;
+      root.setAttribute('aria-describedby', summary.id);
+      titles.append(summary);
+    } else {
+      row.classList.add('solo');
+    }
+    row.append(kind, titles);
+    body.append(row);
+    const detail = buildDetail(card.detail);
+    if (detail) body.append(detail);
+    const risk = riskBlock(card.risk);
+    if (risk) body.append(risk);
+    root.append(body);
+
+    const keys = settings.shortcuts || {};
+    const actions = el('div', 'actions');
+    actions.append(
+      button('btn btn-deny', 'Deny', keys.deny, () => act('deny')),
+      button('btn btn-allow', card.risk.level === 'danger' ? 'Allow anyway' : 'Allow', keys.allow, () => act('allow')),
+    );
+    root.append(actions);
+
+    const links = el('div', 'links');
+    links.append(link('link-defer', 'back', `Answer in ${card.agentName}`, () => act('defer')));
+    if (card.alwaysAllow) {
+      const always = link('link-always', 'shield', card.alwaysAllow.label, () => act('always'));
+      always.title = card.alwaysAllow.hint;
+      always.setAttribute('aria-description', card.alwaysAllow.hint);
+      root.dataset.alwaysHint = card.alwaysAllow.hint;
+      links.append(always);
+    }
+    root.append(links);
+
+    const bar = el('div', 'timebar');
+    const fill = el('i');
+    const left = Math.max(0, card.timeoutMs - (Date.now() - card.receivedAt));
+    fill.style.setProperty('--start', (left / card.timeoutMs).toFixed(4));
+    fill.style.setProperty('--left', `${left}ms`);
+    bar.append(fill);
+    root.append(bar);
+
+    const outcome = el('div', 'outcome');
+    outcome.setAttribute('aria-hidden', 'true');
+    root.append(outcome);
+    return root;
+  }
+
+  function watchOverflow(node) {
+    for (const box of node.querySelectorAll('.scroll')) {
+      const update = () => {
+        box.classList.toggle('overflowing', box.scrollHeight > box.clientHeight + 2);
+        box.classList.toggle('at-end', box.scrollTop + box.clientHeight >= box.scrollHeight - 2);
+      };
+      box.addEventListener('scroll', update, { passive: true });
+      requestAnimationFrame(update);
+    }
+  }
+
+  function arm(node, card) {
+    clearTimeout(armTimer);
+    if (settings.capture) return;
+    const ms = card.risk.level === 'danger' ? settings.armMs.danger : settings.armMs.normal;
+    node.classList.add('arming');
+    node.style.setProperty('--arm-ms', `${ms}ms`);
+    armTimer = setTimeout(() => node.classList.remove('arming'), ms);
+  }
+
+  // ---------- rendering ----------
+
+  function report() {
+    const height = stack.querySelector('.card') ? Math.ceil(document.body.getBoundingClientRect().height) : 0;
+    if (height !== lastHeight) {
+      lastHeight = height;
+      api.reportSize(height);
+    }
+  }
+
+  function render() {
+    const top = cards[0];
+    const behind = Math.min(2, Math.max(0, cards.length - 1));
+    stack.className = `stack${behind ? ` has-${behind}` : ''}`;
+    stack.querySelectorAll('.ghost').forEach((g) => g.remove());
+    if (behind >= 1) stack.append(el('div', 'ghost g1'));
+    if (behind >= 2) stack.append(el('div', 'ghost g2'));
+
+    const current = stack.querySelector('.card');
+    if (!top) {
+      if (current) current.remove();
+      shownId = null;
+      report();
+      return;
+    }
+    if (current && current.dataset.id === top.id) {
+      setCounter(current, cards.length);
+      report();
+      return;
+    }
+    if (current) current.remove();
+    const node = buildCard(top, cards.length);
+    if (!settings.capture) node.classList.add('entering', 'waiting');
+    stack.prepend(node);
+    shownId = top.id;
+    arm(node, top);
+    watchOverflow(node);
+    report();
+    api.shown(top.id);
+  }
+
+  function applyState(state) {
+    if (!state) return;
+    settings = { ...settings, ...(state.settings || {}) };
+    document.body.classList.toggle('capture', Boolean(settings.capture));
+    document.body.classList.toggle('from-top', String(settings.position).startsWith('top'));
+    const next = Array.isArray(state.cards) ? state.cards : [];
+    const fresh = next.filter((c) => !seen.has(c.id));
+    for (const c of fresh) seen.add(c.id);
+    for (const id of [...seen]) if (!next.some((c) => c.id === id)) seen.delete(id);
+    cards = next;
+    render();
+    if (fresh.length && !settings.capture) {
+      chime(fresh.some((c) => c.risk.level === 'danger'));
+      const c = fresh[fresh.length - 1];
+      announce(`${c.agentName} wants to ${lowerFirst(c.title)}${c.project ? ` in ${c.project}` : ''}.`);
+    }
+  }
+
+  function onState(state) {
+    if (busy) {
+      pendingState = state;
+      return;
+    }
+    applyState(state);
+  }
+
+  function onOutcome({ id, outcome, hold }) {
+    const node = stack.querySelector('.card');
+    if (!node || node.dataset.id !== id) return;
+    busy = true;
+    clearTimeout(armTimer);
+    const spec = OUTCOMES[outcome] || OUTCOMES.elsewhere;
+    const agentName = node.dataset.agentName || 'the agent';
+    const box = node.querySelector('.outcome');
+    box.dataset.tone = spec.tone;
+    box.textContent = '';
+    const inner = el('div', 'outcome-inner');
+    const badge = el('div', 'outcome-icon');
+    badge.append(icon(spec.icon, 22));
+    const text = spec.text(agentName);
+    const sub = spec.sub ? spec.sub(agentName, node.dataset.alwaysHint) : '';
+    inner.append(badge, el('div', 'outcome-text', text));
+    if (sub) inner.append(el('div', 'outcome-sub', sub));
+    box.append(inner);
+    node.classList.remove('waiting', 'arming');
+    node.classList.add('done');
+    announce(sub ? `${text}. ${sub}.` : text);
+    if (hold) return;
+
+    setTimeout(() => {
+      node.classList.add('leaving');
+      setTimeout(() => {
+        busy = false;
+        node.remove();
+        shownId = null;
+        const state = pendingState || { cards: cards.filter((c) => c.id !== id), settings };
+        pendingState = null;
+        applyState(state);
+      }, 300);
+    }, 720);
+  }
+
+  function act(action) {
+    if (busy || !shownId) return;
+    const node = stack.querySelector('.card');
+    if (!node) return;
+    if ((action === 'allow' || action === 'always') && node.classList.contains('arming')) return;
+    api.decide(shownId, action);
+  }
+
+  // ---------- sound ----------
+
+  let audio = null;
+  let pauseTimer = null;
+
+  // A running audio engine keeps using a little CPU even when it's silent, so it's woken for
+  // each chime and paused again once the notes have finished.
+  async function chime(urgent) {
+    if (!settings.sound) return;
+    try {
+      audio = audio || new AudioContext();
+      clearTimeout(pauseTimer);
+      if (audio.state !== 'running') await audio.resume();
+      const start = audio.currentTime + 0.01;
+      const notes = urgent
+        ? [
+            [659.25, 0],
+            [493.88, 0.12],
+          ]
+        : [
+            [880, 0],
+            [1318.5, 0.085],
+          ];
+      for (const [freq, at] of notes) {
+        const osc = audio.createOscillator();
+        const gain = audio.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, start + at);
+        gain.gain.exponentialRampToValueAtTime(0.07, start + at + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + at + 0.38);
+        osc.connect(gain).connect(audio.destination);
+        osc.start(start + at);
+        osc.stop(start + at + 0.4);
+      }
+      // The last note ends about 0.55 s in.
+      pauseTimer = setTimeout(() => audio.suspend().catch(() => {}), 1000);
+    } catch {
+      /* sound is optional */
+    }
+  }
+
+  // ---------- wiring ----------
+
+  document.addEventListener('keydown', (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+    const key = event.key.toLowerCase();
+    if (key === 'y') {
+      event.preventDefault();
+      act('allow');
+    } else if (key === 'n') {
+      event.preventDefault();
+      act('deny');
+    }
+  });
+
+  if (!api) return;
+  new ResizeObserver(report).observe(document.body);
+  api.onState(onState);
+  api.onOutcome(onOutcome);
+  api.onVisible((visible) => document.body.classList.toggle('is-hidden', !visible));
+  api.ready();
+})();

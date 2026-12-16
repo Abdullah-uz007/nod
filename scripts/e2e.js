@@ -1,0 +1,354 @@
+'use strict';
+
+// End-to-end check of the real app (npm run e2e).
+// Starts Nod with a throwaway NOD_HOME, sends hook requests over HTTP like an agent would,
+// clicks the real buttons through the DevTools protocol, and checks each hook response.
+// Nothing outside the temporary folder is touched.
+//
+// To test a packaged build instead of the source, point NOD_E2E_APP at its executable:
+//   NOD_E2E_APP=dist/win-unpacked/Nod.exe npm run e2e
+
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const electron = require('electron');
+const { demoPayloads } = require('../src/core/demo');
+
+const ROOT = path.join(__dirname, '..');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const demos = Object.fromEntries(demoPayloads(process.platform).map((d) => [d.name, d]));
+
+function freePort() {
+  return new Promise((resolve) => {
+    const srv = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function request(port, token, { method = 'POST', route, body, signal }) {
+  return new Promise((resolve, reject) => {
+    const text = body === undefined ? '' : JSON.stringify(body);
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        method,
+        path: route,
+        agent: false,
+        signal,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(method === 'POST' ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(text) } : {}),
+        },
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (c) => (data += c));
+        res.on('end', () => resolve({ status: res.statusCode, body: data }));
+      },
+    );
+    req.on('error', reject);
+    req.end(text);
+  });
+}
+
+class Cdp {
+  static async connect(debugPort, match = (t) => t.type === 'page' && t.url.includes('renderer/index.html')) {
+    for (let i = 0; i < 100; i++) {
+      try {
+        const list = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+        const page = list.find(match);
+        if (page) {
+          const cdp = new Cdp(new WebSocket(page.webSocketDebuggerUrl));
+          await new Promise((resolve, reject) => {
+            cdp.ws.onopen = resolve;
+            cdp.ws.onerror = reject;
+          });
+          return cdp;
+        }
+      } catch {
+        /* not up yet */
+      }
+      await sleep(100);
+    }
+    throw new Error('the card page never showed up in DevTools');
+  }
+
+  constructor(ws) {
+    this.ws = ws;
+    this.id = 0;
+    this.waiting = new Map();
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      const pending = this.waiting.get(msg.id);
+      if (!pending) return;
+      this.waiting.delete(msg.id);
+      if (msg.error) pending.reject(new Error(msg.error.message));
+      else pending.resolve(msg.result);
+    };
+  }
+
+  send(method, params = {}) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => this.waiting.set(id, { resolve, reject }));
+  }
+
+  async eval(expression) {
+    const { result, exceptionDetails } = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.text);
+    return result.value;
+  }
+
+  async waitFor(expression, what, timeout = 5000) {
+    const until = Date.now() + timeout;
+    while (Date.now() < until) {
+      const value = await this.eval(expression);
+      if (value) return value;
+      await sleep(50);
+    }
+    throw new Error(`timed out waiting for ${what}`);
+  }
+
+  close() {
+    this.ws.close();
+  }
+}
+
+const topCard = (selector = '') => `document.querySelector('.card:not(.done) ${selector}')`;
+
+async function main() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nod-e2e-'));
+  const port = await freePort();
+  const debugPort = await freePort();
+  const inspectPort = await freePort();
+  const token = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(
+    path.join(home, 'config.json'),
+    JSON.stringify({ port, token, hookTimeoutSec: 600, ui: { sound: false, shortcuts: false, position: 'bottom-right' } }),
+  );
+
+  // Agent settings point at empty folders, so the real ones are never read or written.
+  const agentHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nod-e2e-agents-'));
+  const packaged = process.env.NOD_E2E_APP ? path.resolve(process.env.NOD_E2E_APP) : null;
+  const app = spawn(
+    packaged || electron,
+    packaged
+      ? [`--inspect=${inspectPort}`, `--remote-debugging-port=${debugPort}`]
+      : [`--inspect=${inspectPort}`, ROOT, `--remote-debugging-port=${debugPort}`],
+    {
+      env: {
+        ...process.env,
+        NOD_HOME: home,
+        NOD_DEBUG: '1',
+        CLAUDE_CONFIG_DIR: path.join(agentHome, 'claude'),
+        CODEX_HOME: path.join(agentHome, 'codex'),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  const logs = [];
+  app.stdout.on('data', (d) => logs.push(String(d)));
+  app.stderr.on('data', (d) => logs.push(String(d)));
+
+  let cdp;
+  let main;
+  const results = [];
+  const step = async (name, fn) => {
+    const started = Date.now();
+    await fn();
+    results.push(name);
+    console.log(`  ok  ${name} (${Date.now() - started} ms)`);
+  };
+
+  try {
+    for (let i = 0; ; i++) {
+      try {
+        const health = await request(port, token, { method: 'GET', route: '/v1/health' });
+        if (health.status === 200) break;
+      } catch {
+        if (i > 150) throw new Error('Nod did not start');
+      }
+      await sleep(100);
+    }
+    cdp = await Cdp.connect(debugPort);
+    main = await Cdp.connect(inspectPort, (t) => t.type === 'node');
+    console.log(`Nod is up on port ${port}${packaged ? ` (packaged: ${path.basename(packaged)})` : ''}`);
+
+    await step('Claude command: Allow is armed late, then allows', async () => {
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
+      await cdp.waitFor(topCard('.btn-allow'), 'the card');
+      assert.equal(await cdp.eval(`${topCard('.title')}.textContent`), 'Run a command');
+      assert.equal(await cdp.eval(`${topCard('.code')}.textContent.trim()`), '$ npm install zod @tanstack/react-query');
+      // Too early: both the page and the app must ignore it.
+      await cdp.eval(`${topCard('.btn-allow')}.click()`);
+      const id = await cdp.eval(`${topCard()}.dataset.id`);
+      await cdp.eval(`window.nod.decide(${JSON.stringify(id)}, 'allow')`);
+      const early = await Promise.race([pending.then(() => 'answered'), sleep(350).then(() => 'still waiting')]);
+      assert.equal(early, 'still waiting', 'an early Allow must be ignored');
+      await sleep(400);
+      await cdp.eval(`${topCard('.btn-allow')}.click()`);
+      const res = await pending;
+      assert.deepEqual(JSON.parse(res.body), {
+        hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
+      });
+      await cdp.waitFor(`document.querySelector('.outcome-text')?.textContent === 'Allowed'`, 'the Allowed outcome');
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the card to leave');
+      await cdp.waitFor(`document.body.classList.contains('is-hidden')`, 'the window to hide');
+    });
+
+    await step('Codex force push: Deny sends a reason', async () => {
+      const pending = request(port, token, { route: '/v1/hooks/codex', body: demos['codex-push'].payload });
+      await cdp.waitFor(topCard('.btn-deny'), 'the card');
+      assert.equal(await cdp.eval(`${topCard()}.dataset.risk`), 'danger');
+      assert.equal(await cdp.eval(`${topCard('.btn-allow span')}.textContent`), 'Allow anyway');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      const decision = JSON.parse((await pending).body).hookSpecificOutput.decision;
+      assert.equal(decision.behavior, 'deny');
+      assert.match(decision.message, /denied/);
+    });
+
+    await step('Claude "Always allow" sends the rule back', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const payload = demos['claude-bash'].payload;
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: payload });
+      await cdp.waitFor(topCard('.link-always'), 'the Always allow link');
+      await sleep(700);
+      await cdp.eval(`${topCard('.link-always')}.click()`);
+      const decision = JSON.parse((await pending).body).hookSpecificOutput.decision;
+      assert.equal(decision.behavior, 'allow');
+      assert.deepEqual(decision.updatedPermissions, [payload.permission_suggestions[0]]);
+    });
+
+    await step('"Answer in Claude Code" passes it back with no decision', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-web'].payload });
+      await cdp.waitFor(topCard('.link-defer'), 'the card');
+      await cdp.eval(`${topCard('.link-defer')}.click()`);
+      const res = await pending;
+      assert.equal(res.status, 200);
+      assert.equal(res.body, '');
+    });
+
+    await step('Requests queue up and are answered in order', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const first = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-edit'].payload });
+      await sleep(150);
+      const second = request(port, token, { route: '/v1/hooks/codex', body: demos['codex-patch'].payload });
+      await cdp.waitFor(`${topCard('.counter')}?.textContent === '1 of 2'`, 'the 1 of 2 counter');
+      assert.equal(await cdp.eval(`${topCard('.title')}.textContent`), 'Edit a file');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      assert.equal(JSON.parse((await first).body).hookSpecificOutput.decision.behavior, 'deny');
+      await cdp.waitFor(`${topCard('.title')}?.textContent === 'Change 2 files'`, 'the second card');
+      assert.equal(await cdp.eval(`Boolean(${topCard('.counter')})`), false);
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      assert.equal(JSON.parse((await second).body).hookSpecificOutput.decision.behavior, 'deny');
+    });
+
+    await step('If the agent hangs up, the card goes away', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const controller = new AbortController();
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-mcp'].payload, signal: controller.signal });
+      await cdp.waitFor(topCard('.btn-deny'), 'the card');
+      controller.abort();
+      await pending.catch(() => {});
+      await cdp.waitFor(`document.querySelector('.outcome-text')?.textContent === 'Handled in Claude Code'`, 'the outcome');
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the card to leave');
+    });
+
+    await step('Questions pass straight through to the agent', async () => {
+      const res = await request(port, token, {
+        route: '/v1/hooks/claude',
+        body: { ...demos['claude-bash'].payload, tool_name: 'AskUserQuestion', tool_input: { questions: [] } },
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.body, '');
+      assert.equal(await cdp.eval(`Boolean(document.querySelector('.card'))`), false);
+    });
+
+    await step('The tray menu builds, with every setting in it', async () => {
+      const menu = await main.eval('nodDebug.menu()');
+      const labels = menu.map((m) => m.label);
+      for (const label of ['Pause', 'Show a demo', 'Position', 'Appearance', 'Sound', 'Show settings file', 'Quit Nod']) {
+        assert.ok(labels.includes(label), `missing "${label}"`);
+      }
+      assert.ok(labels.some((l) => /Claude Code/.test(l)) && labels.some((l) => /Codex/.test(l)), 'agent items');
+      const position = menu.find((m) => m.label === 'Position').submenu;
+      assert.deepEqual(position.filter((p) => p.checked).map((p) => p.label), ['Bottom right']);
+      assert.match(labels.find((l) => l.startsWith('Shortcuts')), /Alt\+Y allow/);
+    });
+
+    await step('Changing the position moves the card', async () => {
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-write'].payload });
+      await cdp.waitFor(topCard('.btn-deny'), 'the card');
+      const bottom = await cdp.eval('window.screenY');
+      assert.ok(await main.eval("nodDebug.click('Top center')"));
+      await cdp.waitFor(`window.screenY < ${bottom} - 100`, 'the window to move up');
+      const { x, w, sw } = await cdp.eval('({ x: window.screenX, w: window.outerWidth, sw: screen.availWidth })');
+      assert.ok(Math.abs(x + w / 2 - sw / 2) < 40, `centered (x=${x}, w=${w}, screen=${sw})`);
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      await pending;
+      await main.eval("nodDebug.click('Bottom right')");
+    });
+
+    await step('Pause hands waiting requests back, and new ones go straight through', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const pending = request(port, token, { route: '/v1/hooks/codex', body: demos['codex-push'].payload });
+      await cdp.waitFor(topCard('.btn-deny'), 'the card');
+      assert.ok(await main.eval("nodDebug.click('Pause')"));
+      assert.equal((await pending).body, '');
+      assert.equal((await main.eval('nodDebug.status()')).state, 'paused');
+      const whilePaused = await request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
+      assert.equal(whilePaused.body, '');
+      await main.eval("nodDebug.click('Pause')");
+      assert.equal((await main.eval('nodDebug.status()')).state, 'normal');
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the card to leave');
+    });
+
+    await step('The Codex hook command runs through the shell and gets an answer', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const command = await main.eval('nodDebug.codexCommand()');
+      assert.match(command, /nod-hook\.js codex$/);
+      if (process.platform === 'win32') assert.equal(/["']/.test(command), false, command);
+      // Run it the way Codex does, with this test's settings folder.
+      const [shell, args] =
+        process.platform === 'win32' ? [process.env.ComSpec || 'cmd.exe', ['/d', '/c', command]] : ['/bin/sh', ['-c', command]];
+      const hook = spawn(shell, args, { env: { ...process.env, NOD_HOME: home }, windowsVerbatimArguments: true });
+      let out = '';
+      hook.stdout.on('data', (d) => (out += d));
+      const exited = new Promise((resolve) => hook.on('close', resolve));
+      hook.stdin.end(JSON.stringify(demos['codex-push'].payload));
+      await cdp.waitFor(topCard('.btn-deny'), 'the card from the hook command', 15000);
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      assert.equal(await exited, 0);
+      assert.equal(JSON.parse(out).hookSpecificOutput.decision.behavior, 'deny');
+    });
+
+    await step('Requests without the token are refused', async () => {
+      const res = await request(port, 'f'.repeat(64), { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
+      assert.equal(res.status, 401);
+    });
+
+    console.log(`\n${results.length} checks passed.`);
+  } catch (err) {
+    console.error(`\nFAILED: ${err.message}`);
+    console.error(logs.join('').split('\n').slice(-30).join('\n'));
+    process.exitCode = 1;
+  } finally {
+    cdp?.close();
+    main?.close();
+    app.kill();
+    await sleep(500);
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    fs.rmSync(agentHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+main();

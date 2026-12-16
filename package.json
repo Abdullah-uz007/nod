@@ -1,0 +1,111 @@
+{
+  "name": "nod",
+  "productName": "Nod",
+  "version": "0.1.0",
+  "description": "Answer your AI coding agents' permission prompts from a floating card, without leaving what you're doing. Works with Claude Code and Codex.",
+  "main": "src/main/main.js",
+  "license": "MIT",
+  "author": "Nod contributors",
+  "homepage": "https://github.com/Abdullah-uz007/nod#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Abdullah-uz007/nod.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Abdullah-uz007/nod/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "ai-agents",
+    "permissions",
+    "hooks",
+    "approvals",
+    "electron",
+    "desktop-widget"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "start": "electron .",
+    "setup": "node scripts/setup.js",
+    "demo": "node scripts/demo.js",
+    "test": "node --test",
+    "icons": "node scripts/make-icons.js",
+    "screenshots": "electron scripts/screenshots.js",
+    "dist": "npx --yes electron-builder@26 --publish never",
+    "e2e": "node scripts/e2e.js"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  },
+  "build": {
+    "appId": "dev.nod.desktop",
+    "productName": "Nod",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "bridge/**/*",
+      "package.json",
+      "LICENSE"
+    ],
+    "extraResources": [
+      {
+        "from": "bridge",
+        "to": "bridge"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "assets/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "LSUIElement": true
+      }
+    },
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "category": "Development",
+      "target": [
+        "AppImage",
+        "tar.gz"
+      ]
+    },
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "compression": "maximum"
+  }
+}

@@ -1,0 +1,150 @@
+'use strict';
+
+// Renders every card type in a hidden window and saves PNGs to docs/images/ (npm run screenshots).
+// It uses the real renderer and the real normalizer, fed with the demo payloads.
+// Nothing is shown on screen and nothing is sent anywhere.
+//
+//   npm run screenshots                 all scenes
+//   npm run screenshots -- claude-edit  only scenes whose file name contains "claude-edit"
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
+const { normalize } = require('../src/core/normalize');
+const { demoPayloads } = require('../src/core/demo');
+
+// A throwaway browser profile, so zoom levels or caches never leak in from (or out to) other runs.
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'nod-shots-')));
+
+const ROOT = path.join(__dirname, '..');
+const OUT = path.join(ROOT, 'docs', 'images');
+const SCALE = 2;
+const WIDTH = 380 + 64 * 2; // card + capture padding, in CSS pixels
+const SETTLE_MS = 700;
+
+const SCENES = [
+  { file: 'hero-dark.png', theme: 'dark', demos: ['codex-push', 'claude-edit', 'claude-web'] },
+  { file: 'hero-light.png', theme: 'light', demos: ['claude-bash', 'codex-patch'] },
+  { file: 'claude-command-dark.png', theme: 'dark', demos: ['claude-bash'] },
+  { file: 'claude-command-light.png', theme: 'light', demos: ['claude-bash'] },
+  { file: 'claude-edit-dark.png', theme: 'dark', demos: ['claude-edit'] },
+  { file: 'codex-patch-dark.png', theme: 'dark', demos: ['codex-patch'] },
+  { file: 'codex-patch-light.png', theme: 'light', demos: ['codex-patch'] },
+  { file: 'claude-web-light.png', theme: 'light', demos: ['claude-web'] },
+  { file: 'claude-write-dark.png', theme: 'dark', demos: ['claude-write'] },
+  { file: 'claude-mcp-light.png', theme: 'light', demos: ['claude-mcp'] },
+  { file: 'claude-powershell-dark.png', theme: 'dark', demos: ['claude-powershell'] },
+  { file: 'outcome-allowed-dark.png', theme: 'dark', demos: ['claude-bash'], outcome: 'allowed' },
+  { file: 'outcome-denied-light.png', theme: 'light', demos: ['codex-push'], outcome: 'denied' },
+];
+
+const filter = process.argv.slice(2).find((a) => !a.startsWith('-') && !a.endsWith('.js'));
+
+function cardsFor(names) {
+  const all = demoPayloads('darwin');
+  const now = Date.now();
+  return names.map((name, i) => {
+    const demo = all.find((d) => d.name === name);
+    const card = normalize(demo.agent, demo.payload, { now: now - 95000, timeoutMs: 600000 });
+    return { ...JSON.parse(JSON.stringify(card)), id: `demo-${i}-${name}` };
+  });
+}
+
+function shoot(scene) {
+  return new Promise((resolve, reject) => {
+    nativeTheme.themeSource = scene.theme;
+    const win = new BrowserWindow({
+      width: WIDTH,
+      height: 700,
+      show: false,
+      frame: false,
+      webPreferences: {
+        preload: path.join(ROOT, 'src', 'preload', 'preload.js'),
+        contextIsolation: true,
+        sandbox: true,
+        offscreen: true,
+        backgroundThrottling: false,
+        zoomFactor: 1,
+      },
+    });
+    const cards = cardsFor(scene.demos);
+    const failsafe = setTimeout(() => finish(new Error(`timed out: ${scene.file}`)), 20000);
+    let height = 0;
+    let settle = null;
+
+    function finish(error) {
+      clearTimeout(failsafe);
+      clearTimeout(settle);
+      ipcMain.removeListener('nod:ready', onReady);
+      ipcMain.removeListener('nod:size', onSize);
+      if (!win.isDestroyed()) win.destroy();
+      if (error) reject(error);
+      else resolve();
+    }
+
+    async function capture() {
+      try {
+        const dbg = win.webContents.debugger;
+        dbg.attach('1.3');
+        await dbg.sendCommand('Emulation.setDeviceMetricsOverride', {
+          width: WIDTH,
+          height: Math.ceil(height),
+          deviceScaleFactor: SCALE,
+          mobile: false,
+        });
+        await new Promise((r) => setTimeout(r, 250));
+        const { data } = await dbg.sendCommand('Page.captureScreenshot', { format: 'png' });
+        dbg.detach();
+        fs.writeFileSync(path.join(OUT, scene.file), Buffer.from(data, 'base64'));
+        finish();
+      } catch (error) {
+        finish(error);
+      }
+    }
+
+    function onReady(event) {
+      if (event.sender !== win.webContents) return;
+      event.sender.send('nod:state', {
+        cards,
+        settings: {
+          capture: true,
+          sound: false,
+          position: 'bottom-right',
+          shortcuts: { allow: 'Ctrl+Alt+Y', deny: 'Ctrl+Alt+N' },
+        },
+      });
+      if (scene.outcome) event.sender.send('nod:outcome', { id: cards[0].id, outcome: scene.outcome, hold: true });
+    }
+
+    // Wait until the reported height stops changing, then capture at 2x.
+    function onSize(event, h) {
+      if (event.sender !== win.webContents || !h) return;
+      height = h;
+      win.setContentSize(WIDTH, Math.ceil(h));
+      clearTimeout(settle);
+      settle = setTimeout(capture, SETTLE_MS);
+    }
+
+    ipcMain.on('nod:ready', onReady);
+    ipcMain.on('nod:size', onSize);
+    win.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'));
+  });
+}
+
+app.whenReady().then(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const scenes = SCENES.filter((s) => !filter || s.file.includes(filter));
+  try {
+    for (const scene of scenes) {
+      await shoot(scene);
+      console.log(`saved docs/images/${scene.file}`);
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+  app.quit();
+});
+
+app.on('window-all-closed', () => {});

@@ -1,0 +1,30 @@
+'use strict';
+
+// The only bridge between the card UI and the app. The page gets these functions and
+// nothing else: no Node, no Electron, no file system.
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('nod', {
+  onState(callback) {
+    ipcRenderer.on('nod:state', (_event, state) => callback(state));
+  },
+  onOutcome(callback) {
+    ipcRenderer.on('nod:outcome', (_event, outcome) => callback(outcome));
+  },
+  onVisible(callback) {
+    ipcRenderer.on('nod:visible', (_event, visible) => callback(Boolean(visible)));
+  },
+  decide(id, action) {
+    ipcRenderer.send('nod:decide', { id: String(id), action: String(action) });
+  },
+  shown(id) {
+    ipcRenderer.send('nod:shown', String(id));
+  },
+  reportSize(height) {
+    ipcRenderer.send('nod:size', Math.max(0, Math.round(Number(height) || 0)));
+  },
+  ready() {
+    ipcRenderer.send('nod:ready');
+  },
+});

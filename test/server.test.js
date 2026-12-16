@@ -1,0 +1,119 @@
+'use strict';
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { NodServer } = require('../src/core/server');
+const { send, once } = require('./helpers');
+
+const TOKEN = 'a'.repeat(64);
+let server;
+let port;
+const auth = { Authorization: `Bearer ${TOKEN}` };
+
+before(async () => {
+  server = new NodServer({ port: 0, token: TOKEN, version: 'test', maxHoldMs: 60000, requestTimeoutMs: 300 });
+  port = await server.start();
+});
+
+after(() => server.stop());
+
+test('rejects requests without the right token', async () => {
+  assert.equal((await send(port, {}).done).status, 401);
+  assert.equal((await send(port, { headers: { Authorization: 'Bearer nope' } }).done).status, 401);
+});
+
+test('rejects anything that looks like a browser', async () => {
+  const fromPage = await send(port, { headers: { ...auth, Origin: 'https://evil.example' } }).done;
+  assert.equal(fromPage.status, 403);
+  const fetchMeta = await send(port, { headers: { ...auth, 'Sec-Fetch-Site': 'cross-site' } }).done;
+  assert.equal(fetchMeta.status, 403);
+  const rebinding = await send(port, { headers: { ...auth, Host: `evil.example:${port}` } }).done;
+  assert.equal(rebinding.status, 403);
+});
+
+test('validates the route, method, content type and body', async () => {
+  assert.equal((await send(port, { path: '/v1/hooks/other', headers: auth }).done).status, 404);
+  assert.equal((await send(port, { method: 'GET', path: '/v1/hooks/claude', headers: auth }).done).status, 405);
+  assert.equal((await send(port, { headers: { ...auth, 'Content-Type': 'text/plain' } }).done).status, 415);
+  assert.equal((await send(port, { body: '{oops', headers: auth }).done).status, 400);
+  assert.equal((await send(port, { body: '[1,2]', headers: auth }).done).status, 400);
+});
+
+test('health needs the token too', async () => {
+  assert.equal((await send(port, { method: 'GET', path: '/v1/health' }).done).status, 401);
+  const ok = await send(port, { method: 'GET', path: '/v1/health', headers: auth }).done;
+  assert.equal(ok.status, 200);
+  assert.equal(JSON.parse(ok.text).app, 'nod');
+});
+
+test('holds the request open until a decision arrives', async () => {
+  const seen = once(server, 'request');
+  const { done } = send(port, { body: { tool_name: 'Bash', tool_input: { command: 'ls' } }, headers: auth });
+  const request = await seen;
+  assert.equal(request.agent, 'claude');
+  assert.equal(request.payload.tool_name, 'Bash');
+  // Waiting longer than requestTimeoutMs must not cut off a held request.
+  await new Promise((r) => setTimeout(r, 700));
+  const answer = { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'no' } } };
+  assert.equal(server.respond(request.id, answer), true);
+  const res = await done;
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(res.text), answer);
+  assert.equal(server.respond(request.id, answer), false, 'a second answer is ignored');
+});
+
+test('"no decision" is an empty 200', async () => {
+  const seen = once(server, 'request');
+  const { done } = send(port, { path: '/v1/hooks/codex', body: { tool_name: 'Bash' }, headers: auth });
+  const request = await seen;
+  assert.equal(request.agent, 'codex');
+  server.respond(request.id, null);
+  const res = await done;
+  assert.equal(res.status, 200);
+  assert.equal(res.text, '');
+});
+
+test('notices when the agent hangs up first', async () => {
+  const seen = once(server, 'request');
+  const { req, done } = send(port, { body: { tool_name: 'Bash' }, headers: auth });
+  done.catch(() => {});
+  const request = await seen;
+  const cancelled = once(server, 'cancel');
+  req.destroy();
+  const event = await cancelled;
+  assert.equal(event.id, request.id);
+  assert.equal(event.reason, 'closed');
+  assert.equal(server.pending.size, 0);
+});
+
+test('answers at once with no decision while paused', async () => {
+  server.setPaused(true);
+  let fired = false;
+  const listener = () => (fired = true);
+  server.on('request', listener);
+  const res = await send(port, { body: { tool_name: 'Bash' }, headers: auth }).done;
+  server.off('request', listener);
+  server.setPaused(false);
+  assert.equal(res.status, 200);
+  assert.equal(res.text, '');
+  assert.equal(fired, false);
+});
+
+test('gives up with no decision after maxHoldMs', async () => {
+  const short = new NodServer({ port: 0, token: TOKEN, maxHoldMs: 150 });
+  const p = await short.start();
+  try {
+    const cancelled = once(short, 'cancel');
+    const res = await send(p, { body: { tool_name: 'Bash' }, headers: auth }).done;
+    assert.equal(res.status, 200);
+    assert.equal(res.text, '');
+    assert.equal((await cancelled).reason, 'expired');
+  } finally {
+    await short.stop();
+  }
+});
+
+test('reports a port that is already taken', async () => {
+  const clash = new NodServer({ port, token: TOKEN });
+  await assert.rejects(clash.start(), { code: 'EADDRINUSE' });
+});

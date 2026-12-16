@@ -1,0 +1,49 @@
+name: Bug report
+description: Something doesn't work the way it should.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **don't paste your `~/.nod/config.json` or hook settings as they are**: they contain your secret token. Replace it with `REDACTED`.
+        For security problems, use **Security → Report a vulnerability** instead of an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      multiple: true
+      options:
+        - Claude Code (terminal)
+        - Claude Code (Claude Desktop or an IDE)
+        - Codex (app)
+        - Codex (CLI)
+        - Not agent-specific
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Nod version (top of the tray menu), and the agent's version.
+      placeholder: Nod 0.1.0, Claude Code 2.1.330
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Windows 11, macOS 15.2, Ubuntu 24.04 (GNOME)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Start Nod with NOD_DEBUG=1 to see logs in the terminal.
+      render: text
