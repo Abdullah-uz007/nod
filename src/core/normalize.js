@@ -311,6 +311,31 @@ function codexCard(tool, input, cwd) {
   return genericCard(tool, input);
 }
 
+/**
+ * What a request touches, in full: the whole command (never the shortened text the card
+ * shows), every file path, the web host and the MCP tool. Rules match against this.
+ */
+function subjectOf(agent, tool, input, base) {
+  const subject = { command: null, paths: null, host: null, mcp: null };
+  if (base.kind === 'shell') {
+    subject.command =
+      agent === 'codex' ? commandText(input.command !== undefined ? input.command : input.cmd).text : str(input.command);
+  }
+  const detail = base.detail || {};
+  if (detail.type === 'diff') {
+    subject.paths = detail.files.flatMap((f) => [f.path, f.movedTo]).filter(Boolean);
+  } else if (detail.type === 'file') {
+    subject.paths = [detail.path].filter(Boolean);
+  } else if (base.kind === 'read' || base.kind === 'edit' || base.kind === 'write') {
+    const p = str(input.file_path || input.notebook_path || input.path);
+    if (p) subject.paths = [p];
+  }
+  if (detail.type === 'url' && detail.host) subject.host = str(detail.host).toLowerCase();
+  const mcp = parseMcpName(tool);
+  if (mcp) subject.mcp = `${mcp.server}/${mcp.tool}`;
+  return subject;
+}
+
 /** Picks the "always allow" option Claude Code itself offered, and explains it in plain words. */
 function alwaysAllowFrom(suggestions) {
   if (!Array.isArray(suggestions)) return null;
@@ -373,7 +398,7 @@ function normalize(agent, payload, { now = Date.now(), timeoutMs = 600000 } = {}
   };
   card.risk = assessRisk(card);
   Object.defineProperty(card, 'private', {
-    value: { suggestion: always ? always.suggestion : null },
+    value: { suggestion: always ? always.suggestion : null, subject: subjectOf(agent, tool, input, base) },
     enumerable: false,
   });
   return card;

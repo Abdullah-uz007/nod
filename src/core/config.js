@@ -38,7 +38,9 @@ function defaults(platform = process.platform) {
       allowKey: DEFAULT_KEYS.allow,
       denyKey: DEFAULT_KEYS.deny,
       paused: false,
+      ruleToasts: true,
     },
+    history: { enabled: true },
   };
 }
 
@@ -50,6 +52,7 @@ function sanitize(raw, platform) {
   const base = defaults(platform);
   const cfg = raw && typeof raw === 'object' ? raw : {};
   const ui = cfg.ui && typeof cfg.ui === 'object' ? cfg.ui : {};
+  const history = cfg.history && typeof cfg.history === 'object' ? cfg.history : {};
   const port = Number.isInteger(cfg.port) && cfg.port > 1023 && cfg.port < 65536 ? cfg.port : base.port;
   const timeout = Number.isInteger(cfg.hookTimeoutSec) && cfg.hookTimeoutSec >= 30 && cfg.hookTimeoutSec <= 86400
     ? cfg.hookTimeoutSec
@@ -69,7 +72,9 @@ function sanitize(raw, platform) {
       allowKey,
       denyKey,
       paused: typeof ui.paused === 'boolean' ? ui.paused : base.ui.paused,
+      ruleToasts: typeof ui.ruleToasts === 'boolean' ? ui.ruleToasts : base.ui.ruleToasts,
     },
+    history: { enabled: typeof history.enabled === 'boolean' ? history.enabled : base.history.enabled },
   };
 }
 

@@ -26,7 +26,10 @@ const { Controller, ARM_MS } = require('../core/controller');
 const { cardBounds, WINDOW_WIDTH } = require('../core/layout');
 const { keyLabel } = require('../core/keys');
 const { demoPayloads } = require('../core/demo');
+const { RuleStore, rulesPath } = require('../core/rules');
+const { History, historyPath } = require('../core/history');
 const { NodTray } = require('./tray');
+const { Panel } = require('./panel');
 const agents = require('./agents');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -55,6 +58,9 @@ if (process.env.NOD_HOME) app.setPath('userData', path.join(path.resolve(process
 let config;
 let server;
 let controller;
+let rules;
+let history;
+let panel = null;
 let tray = null;
 let win = null;
 let windowReady = false;
@@ -157,8 +163,42 @@ function onSize(height) {
     return;
   }
   lastHeight = height;
+  // The page only reports a height while it shows something: a card or a rule's note.
   if (visible) placeWindow();
-  else if (controller.size > 0) showWindow();
+  else showWindow();
+}
+
+/** One line saying what a request was, for the note a rule leaves. */
+function summaryOf(card) {
+  const d = card.detail || {};
+  if (d.type === 'command') return d.text.replace(/\s+/g, ' ').slice(0, 200);
+  if (d.type === 'diff') return d.files.map((f) => f.display).join(', ');
+  if (d.type === 'file') return d.display;
+  if (d.type === 'url') return d.url;
+  return card.via ? `${card.via}: ${card.title}` : card.title;
+}
+
+/** Shows briefly that a rule answered, so nothing happens out of sight. */
+function showRuleNote({ card, action, rule }) {
+  if (!config.ui.ruleToasts) return;
+  send('nod:toast', {
+    id: card.id,
+    agent: card.agent,
+    agentName: card.agentName,
+    project: card.project,
+    title: card.title,
+    subject: summaryOf(card),
+    action,
+    pattern: rule.pattern,
+    note: rule.note || '',
+  });
+}
+
+function setHistoryEnabled(on) {
+  config.history = { ...config.history, enabled: on };
+  persist();
+  history.setEnabled(on);
+  panel?.refresh();
 }
 
 function rendererSettings() {
@@ -350,6 +390,8 @@ function trayMenu() {
       click: (item) => setPaused(item.checked),
     },
     { label: 'Show a demo', enabled: !serverError && !config.ui.paused, click: () => showDemo() },
+    { label: 'History & rules…', click: () => panel.open() },
+    ...(rules.error ? [{ label: "rules.json can't be read: rules are off", click: () => panel.open() }] : []),
     { type: 'separator' },
     agentItem(
       'Claude Code',
@@ -385,6 +427,7 @@ function trayMenu() {
       })),
     },
     { label: 'Sound', type: 'checkbox', checked: config.ui.sound, click: (item) => (setUi({ sound: item.checked }), pushState()) },
+    { label: 'Show what rules decide', type: 'checkbox', checked: config.ui.ruleToasts, click: (item) => setUi({ ruleToasts: item.checked }) },
     {
       label: `Shortcuts (${allowKey} allow, ${denyKey} deny)`,
       type: 'checkbox',
@@ -510,8 +553,23 @@ async function start() {
     if (process.env.NOD_DEBUG_PAYLOADS) log('payload', JSON.stringify(payload));
   });
   server.on('cancel', ({ reason }) => log('cancel', reason));
-  controller = new Controller({ server, timeoutMs: config.hookTimeoutSec * 1000 });
+  rules = new RuleStore({ file: rulesPath() }).load();
+  if (rules.error) log('rules', rules.error);
+  rules.watch();
+  history = new History({ file: historyPath(), enabled: config.history.enabled });
+  panel = new Panel({ rules, history, setHistoryEnabled, debug: DEBUG });
+  rules.on('change', () => {
+    panel.refresh();
+    tray?.refresh();
+  });
+
+  controller = new Controller({ server, timeoutMs: config.hookTimeoutSec * 1000, rules });
   controller.on('outcome', (outcome) => send('nod:outcome', outcome));
+  controller.on('ruled', showRuleNote);
+  controller.on('decided', (decision) => {
+    history.record(decision);
+    panel.refresh();
+  });
   controller.on('change', () => {
     updateShortcuts();
     pushState();
@@ -569,6 +627,10 @@ if (DEBUG) {
     },
     status: () => trayStatus(),
     codexCommand: () => agents.bridgeCommand(),
+    openPanel: () => panel.open(),
+    rules: () => rules.list(),
+    addRule: (rule) => rules.add(rule),
+    history: () => history.list(),
   };
 }
 
@@ -581,6 +643,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('will-quit', (event) => {
     globalShortcut.unregisterAll();
+    rules?.close();
     if (stopping || !server) return;
     // Hand every waiting request back to its agent before the server closes.
     event.preventDefault();

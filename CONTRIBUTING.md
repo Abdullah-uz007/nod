@@ -4,8 +4,8 @@ Thanks for helping. Nod answers permission prompts for AI agents, which puts it 
 
 ## Ground rules
 
-1. **Fail open.** Every error, timeout, or crash must end with the agent asking the person itself. Never with an approval, and never with a stuck agent.
-2. **Only a person approves.** No auto-approve rules, no "approve all", and no HTTP endpoint that decides anything.
+1. **When anything fails, hand back.** Every error, timeout, or crash must end with the agent asking the person itself. Never with an approval, and never with a stuck agent.
+2. **Only a person approves**, on the card or with a rule they wrote. Never-allow rules always win, and allow rules never cover flagged, chained or partly matching requests. No "approve all", and no HTTP endpoint that decides anything.
 3. **Agent text is data.** Put it on the page with `textContent`. Never `innerHTML`, never `eval`.
 4. **No runtime dependencies.** Development dependencies only when they clearly pay for themselves.
 5. **Keep `src/core` free of Electron**, so it stays easy to unit test.
@@ -45,9 +45,11 @@ src/core/normalize.js     Turns each agent's payload into one card model
 src/core/risk.js          Plain-language warnings for risky actions
 src/core/decisions.js     Each agent's exact response JSON
 src/core/controller.js    The queue, and the rules for answering it
+src/core/rules.js         Never-allow and allow rules for every agent
+src/core/history.js       The local, tamper-evident history
 src/core/setup.js         Adds and removes hooks in agent settings, with backups
 src/main/                 Electron: window, tray, shortcuts, dialogs
-src/renderer/             The card: plain HTML, CSS, and JavaScript
+src/renderer/             The card and the History & rules window: plain HTML, CSS, and JavaScript
 scripts/                  Setup and demo CLIs, end-to-end test, screenshots, icons
 docs/DESIGN.md            How it all fits together, and why
 ```

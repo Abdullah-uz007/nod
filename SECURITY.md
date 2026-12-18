@@ -20,6 +20,8 @@ You'll get a reply within a few days, and updates as the fix goes in.
 - Getting around the token, `Origin`, or `Host` checks.
 - Script or HTML injection in the card through text an agent sends.
 - Ways to make Nod hang an agent, or approve when it should fall back to the agent's own prompt.
+- Ways around the rules: an allow rule that approves a request Nod flags, a chained command, or a request it only partly matches; or a request that slips past a never-allow rule.
+- Secrets that reach the history file unmasked, or history edits that the tamper check misses.
 - Setup damaging or losing an agent's settings.
 
 ## Out of scope

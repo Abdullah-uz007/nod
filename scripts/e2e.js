@@ -22,6 +22,8 @@ const { demoPayloads } = require('../src/core/demo');
 const ROOT = path.join(__dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demos = Object.fromEntries(demoPayloads(process.platform).map((d) => [d.name, d]));
+const codexShell = (command) => ({ ...demos['codex-push'].payload, tool_input: { command, description: 'End-to-end test' } });
+const claudeShell = (command) => ({ ...demos['claude-bash'].payload, tool_input: { command, description: 'End-to-end test' } });
 
 function freePort() {
   return new Promise((resolve) => {
@@ -185,6 +187,7 @@ async function main() {
 
   let cdp;
   let main;
+  let panel;
   const results = [];
   const step = async (name, fn) => {
     const started = Date.now();
@@ -358,6 +361,59 @@ async function main() {
       assert.equal(JSON.parse(out).hookSpecificOutput.decision.behavior, 'deny');
     });
 
+    await step('A never-allow rule blocks a request without a card, and says so', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      await main.eval("nodDebug.addRule({ action: 'deny', kind: 'shell', pattern: 'npm publish*', note: 'Releases go through CI' })");
+      const res = await request(port, token, { route: '/v1/hooks/codex', body: codexShell('npm publish --access public') });
+      const decision = JSON.parse(res.body).hookSpecificOutput.decision;
+      assert.equal(decision.behavior, 'deny');
+      assert.match(decision.message, /Releases go through CI/);
+      await cdp.waitFor(`document.querySelector('.toast.blocked')?.textContent.includes('npm publish')`, 'the "Blocked by your rule" note');
+      assert.equal(await cdp.eval(`Boolean(document.querySelector('.card'))`), false, 'no card for a blocked request');
+    });
+
+    await step('An allow rule answers simple commands, never chained ones', async () => {
+      await main.eval("nodDebug.addRule({ action: 'allow', kind: 'shell', pattern: 'npm run lint*' })");
+      const ok = await request(port, token, { route: '/v1/hooks/claude', body: claudeShell('npm run lint') });
+      assert.equal(JSON.parse(ok.body).hookSpecificOutput.decision.behavior, 'allow');
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: claudeShell('npm run lint && echo done') });
+      await cdp.waitFor(topCard('.btn-deny'), 'the card for the chained command');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      assert.equal(JSON.parse((await pending).body).hookSpecificOutput.decision.behavior, 'deny');
+    });
+
+    await step('"Always allow" on a Codex card saves a rule that answers next time', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const pending = request(port, token, { route: '/v1/hooks/codex', body: codexShell('npm install zod') });
+      await cdp.waitFor(topCard('.link-always'), 'the Always allow link on a Codex card');
+      await sleep(700);
+      await cdp.eval(`${topCard('.link-always')}.click()`);
+      assert.equal(JSON.parse((await pending).body).hookSpecificOutput.decision.behavior, 'allow');
+      assert.ok((await main.eval('nodDebug.rules().map((r) => r.pattern)')).includes('npm install*'));
+      const again = await request(port, token, { route: '/v1/hooks/codex', body: codexShell('npm install react') });
+      assert.equal(JSON.parse(again.body).hookSpecificOutput.decision.behavior, 'allow');
+    });
+
+    await step('The history records every answer and who gave it', async () => {
+      const entries = await main.eval('nodDebug.history()');
+      const seen = new Set(entries.map((e) => `${e.outcome}:${e.by}`));
+      for (const expected of ['allowed:you', 'denied:you', 'always:you', 'deferred:you', 'elsewhere:agent', 'rule-denied:rule', 'rule-allowed:rule']) {
+        assert.ok(seen.has(expected), `missing ${expected}`);
+      }
+    });
+
+    await step('The History & rules window shows both, and adds a rule', async () => {
+      await main.eval('nodDebug.openPanel()');
+      panel = await Cdp.connect(debugPort, (t) => t.type === 'page' && t.url.includes('panel.html'));
+      await panel.waitFor(`document.querySelectorAll('#history-list .row').length >= 8`, 'the history rows');
+      await panel.waitFor(`document.querySelector('#chain')?.textContent.includes('passed')`, 'the tamper check');
+      await panel.eval(`document.querySelector('#tab-rules').click()`);
+      await panel.waitFor(`document.querySelectorAll('#rule-list .rule').length === 3`, 'the three rules');
+      await panel.eval(`(() => { document.querySelector('#pattern').value = 'terraform destroy*'; document.querySelector('#rule-form').requestSubmit(); })()`);
+      await panel.waitFor(`[...document.querySelectorAll('#rule-list .pattern')].some((n) => n.textContent === 'terraform destroy*')`, 'the new rule in the list');
+      assert.ok((await main.eval('nodDebug.rules().map((r) => r.pattern)')).includes('terraform destroy*'));
+    });
+
     await step('Requests without the token are refused', async () => {
       const res = await request(port, 'f'.repeat(64), { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
       assert.equal(res.status, 401);
@@ -371,6 +427,7 @@ async function main() {
   } finally {
     cdp?.close();
     main?.close();
+    panel?.close();
     stopApp(app);
     await sleep(500);
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

@@ -35,7 +35,8 @@
     "icons": "node scripts/make-icons.js",
     "screenshots": "electron scripts/screenshots.js",
     "dist": "npx --yes electron-builder@26 --publish never",
-    "e2e": "node scripts/e2e.js"
+    "e2e": "node scripts/e2e.js",
+    "screenshots:panel": "node scripts/panel-screenshots.js"
   },
   "devDependencies": {
     "electron": "^45.7.0"

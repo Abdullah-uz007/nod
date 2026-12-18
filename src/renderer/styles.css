@@ -977,6 +977,121 @@ body.capture .card.entering {
 
 /* Reduced motion: no sliding, scaling, pulsing or drawing. Fades and progress bars stay,
    because they carry meaning and don't move anything across the screen. */
+/* ---------- rule decisions ---------- */
+
+.toasts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 380px;
+}
+
+.toasts:not(:empty) {
+  margin-bottom: 10px;
+}
+
+.toast {
+  --agent: var(--claude);
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  column-gap: 11px;
+  row-gap: 2px;
+  align-items: center;
+  padding: 11px 14px 12px 12px;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  animation: toast-in 320ms var(--ease-out) both;
+}
+
+.toast[data-agent='codex'] {
+  --agent: var(--codex);
+}
+
+.toast-icon {
+  grid-row: 1 / span 3;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.toast.blocked .toast-icon {
+  color: var(--danger);
+  background: var(--danger-bg);
+  box-shadow: inset 0 0 0 1px var(--danger-line);
+}
+
+.toast.allowed .toast-icon {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 24%, transparent);
+}
+
+.toast-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.toast-title {
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.toast-from {
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toast-text,
+.toast-rule {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toast-text {
+  font: 12px/1.45 var(--mono);
+  color: var(--text);
+  font-variant-ligatures: none;
+}
+
+.toast-rule {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.toast.leaving {
+  animation: toast-out 240ms ease-in forwards;
+}
+
+body.is-hidden .toast {
+  animation-play-state: paused;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
 /* Show exactly the characters the agent sent: no "=>" turning into an arrow. This is set on
    every element, after the rules above, because the `font` shorthand resets it. */
 .card .detail,
@@ -988,6 +1103,14 @@ body.capture .card.entering {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation-name: fade-in;
+  }
+
+  .toast.leaving {
+    animation-name: fade-out;
+  }
+
   .card.entering {
     animation-name: fade-in;
   }

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    />
+    <meta name="color-scheme" content="dark light" />
+    <title>Nod: history and rules</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="mark" id="mark" aria-hidden="true"></span>
+        <div>
+          <h1>History &amp; rules</h1>
+          <p class="sub">Everything your agents asked, who answered, and the rules that answer for you.</p>
+        </div>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Sections">
+        <button role="tab" id="tab-history" aria-controls="history" aria-selected="true">History</button>
+        <button role="tab" id="tab-rules" aria-controls="rules" aria-selected="false" tabindex="-1">
+          Rules <span class="badge" id="rule-count"></span>
+        </button>
+      </nav>
+    </header>
+
+    <main>
+      <section id="history" role="tabpanel" aria-labelledby="tab-history">
+        <div class="toolbar">
+          <div class="seg" role="group" aria-label="Show">
+            <button type="button" data-filter="all" aria-pressed="true">All</button>
+            <button type="button" data-filter="allowed" aria-pressed="false">Allowed</button>
+            <button type="button" data-filter="denied" aria-pressed="false">Denied</button>
+            <button type="button" data-filter="rules" aria-pressed="false">By rules</button>
+          </div>
+          <input id="search" type="search" placeholder="Search the history" aria-label="Search the history" />
+          <span class="spacer"></span>
+          <label class="switch">
+            <input type="checkbox" id="keep" />
+            <span class="track" aria-hidden="true"></span>
+            <span>Keep history</span>
+          </label>
+          <button type="button" id="export" class="btn">Export…</button>
+          <button type="button" id="clear" class="btn quiet">Clear…</button>
+        </div>
+        <p id="stats" class="stats"></p>
+        <p id="chain" class="chain" hidden></p>
+        <ol id="history-list" class="list" aria-label="History"></ol>
+        <div id="history-empty" class="empty" hidden></div>
+      </section>
+
+      <section id="rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
+        <p class="intro">
+          Rules answer for you before a card appears, for every agent. <strong>Never-allow rules always win.</strong> Allow
+          rules never cover anything Nod flags as risky, or commands that are chained, piped or redirected.
+        </p>
+        <form id="rule-form" class="rule-form" novalidate>
+          <div class="seg action" role="group" aria-label="Action">
+            <button type="button" data-action="deny" aria-pressed="true">Never allow</button>
+            <button type="button" data-action="allow" aria-pressed="false">Always allow</button>
+          </div>
+          <label>
+            <span>Kind</span>
+            <select id="kind">
+              <option value="shell">Commands</option>
+              <option value="edit">File changes</option>
+              <option value="read">File reads</option>
+              <option value="web">Websites</option>
+              <option value="mcp">MCP tools</option>
+              <option value="any">Anything</option>
+            </select>
+          </label>
+          <label class="wide">
+            <span>Pattern</span>
+            <input id="pattern" autocomplete="off" spellcheck="false" placeholder="npm publish*" maxlength="500" />
+          </label>
+          <label>
+            <span>Agent</span>
+            <select id="agent">
+              <option value="any">Any agent</option>
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex</option>
+            </select>
+          </label>
+          <label class="wide">
+            <span>Project</span>
+            <input id="project" list="projects" autocomplete="off" spellcheck="false" placeholder="Every project" />
+          </label>
+          <datalist id="projects"></datalist>
+          <label class="wide">
+            <span>Note</span>
+            <input id="note" autocomplete="off" maxlength="200" placeholder="Why. The agent sees this when a rule blocks it." />
+          </label>
+          <p id="pattern-help" class="help"></p>
+          <button type="submit" class="btn primary">Add rule</button>
+          <p id="form-error" class="error" role="alert" hidden></p>
+        </form>
+        <div id="problems" class="problems" role="alert" hidden></div>
+        <ol id="rule-list" class="list rules-list" aria-label="Rules"></ol>
+        <div id="rules-empty" class="empty" hidden></div>
+        <p class="foot">
+          <button type="button" id="reveal-rules" class="linkish">Show rules.json</button>
+          <span>Rules work while Nod is running.</span>
+        </p>
+      </section>
+    </main>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <script src="icons.js"></script>
+    <script src="panel.js"></script>
+  </body>
+</html>
