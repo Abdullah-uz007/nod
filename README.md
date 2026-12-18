@@ -4,10 +4,10 @@
 
 # Nod
 
-**Answer your coding agents from anywhere.**
+**The safety layer between you and your AI coding agents.**
 
 When Claude Code or Codex needs your permission, a card pops up over whatever you're doing.<br>
-Read exactly what it wants, allow or deny it, and keep working.
+Read exactly what it wants, allow or deny it, and let your own rules handle the rest.
 
 <br>
 
@@ -26,10 +26,12 @@ Coding agents stop and wait whenever they need your OK. The question sits in a t
 
 - **See exactly what you're approving.** The full command with syntax colors, a diff for edits, a preview of new files, or the URL of a web request.
 - **Get warned in plain words.** Force pushes, recursive deletes, scripts piped from the internet, admin rights, credential files, and changes outside the project are flagged, and Allow waits a moment longer.
+- **One set of rules for every agent.** Never-allow rules stop things like `npm publish` or reading `~/.ssh` in Claude Code and Codex alike. Allow rules skip the card for simple commands you trust, but never for anything Nod flags.
+- **A history you can trust.** Every request, and who answered it, stays on your computer. Secrets are masked, and each entry is chained to the one before, so edits show. Export it as CSV or JSON.
 - **Stay in your flow.** The card never takes keyboard focus, so typing in your editor can't approve anything. Answer with a click or a global shortcut.
-- **Nothing breaks when Nod isn't there.** If Nod is closed or paused, or you don't answer, the agent asks you itself as usual. Nothing is ever approved without you.
+- **Nothing breaks when Nod isn't there.** If Nod is closed, paused or crashes, or you don't answer, the agent shows its own prompt as if Nod weren't installed. A failure never approves anything.
 - **Run several agents at once.** Requests from different agents and sessions queue up with a counter.
-- **Keep it local.** A loopback-only server with a secret token. No accounts, no telemetry, no network calls.
+- **Keep it local.** A loopback-only server with a secret token. No accounts, no telemetry, no network calls, and it works the same with any login, API keys included.
 - **Read all of it.** No framework, no build step, and no runtime dependencies besides Electron.
 
 ## Gallery
@@ -58,6 +60,14 @@ Coding agents stop and wait whenever they need your OK. The question sits in a t
   <tr>
     <td align="center">New files get a preview</td>
     <td align="center">MCP tools in plain language</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/history-dark.png" alt="The History & rules window: a list of requests from Claude Code and Codex, each with who answered it, such as Blocked by rule, Allowed by rule, Allowed by you or Denied, under a line saying the tamper check passed."></td>
+    <td><img src="docs/images/rules-dark.png" alt="The Rules tab: a form to add a Never allow or Always allow rule, and the list of rules, starting with never allow npm publish*."></td>
+  </tr>
+  <tr>
+    <td align="center">Every answer, kept and tamper-checked</td>
+    <td align="center">One set of rules for every agent</td>
   </tr>
 </table>
 
@@ -153,12 +163,37 @@ Codex, in `~/.codex/hooks.json`. Use full paths without spaces (on Windows, `dir
 | Always allow | Claude Code only. Saves the rule Claude Code suggested, such as `Bash(npm install:*)`, so it won't ask again. |
 | Answer in the agent | Click **Answer in Claude Code** or **Answer in Codex**. The agent's own prompt takes over. |
 | Take a break | Tray → **Pause**. Agents ask you directly until you resume. |
+| Review answers and set rules | Tray → **History & rules…** |
 
 When the card has focus, `Y` and `N` work too. The shortcuts are only active while a card is waiting. If you don't answer within 10 minutes, the agent takes the question back and asks you itself.
 
+## Rules
+
+Rules answer for you before a card appears, in every agent. Add them in **History & rules**, from any past request in the history, or by hand in `~/.nod/rules.json`.
+
+| Rule | What it does |
+|---|---|
+| Never allow `npm publish*` | Blocks publishing from any agent. The agent is told why, with your note. |
+| Never allow `.env*` (file changes) | No agent edits an `.env` file, in any folder. |
+| Never allow `*.ssh*` (anything) | Blocks commands and file reads that touch `.ssh`. |
+| Always allow `npm test*` in one project | Runs the tests there without asking. |
+| Always allow `*.stripe.com` (websites) | Lets agents read Stripe's docs without asking. |
+
+What rules can never do:
+
+- **Override a never-allow rule.** Never-allow always wins, and it checks each part of a chained command, so `cd x && npm publish` is caught too.
+- **Allow anything Nod flags.** Force pushes, recursive deletes, scripts from the internet and the rest of the risk list always come to you.
+- **Allow chained, piped or redirected commands.** `npm test && curl … | sh` shows a card, even with an `npm test*` rule.
+
+When a rule answers, a short note says so, so nothing happens out of sight. On a Codex card, **Always allow** saves a rule like these for that command. Claude Code cards keep Claude Code's own "always allow".
+
+## History
+
+Every request is recorded on your computer in `~/.nod/history.jsonl`: when, which agent and project, what it asked, how risky it was, and who answered (you, a rule, the agent's own prompt, or the timeout). Values that look like secrets, such as API keys, tokens and passwords, are masked before anything is written. Each entry carries a fingerprint of the one before it, so an entry edited or removed outside Nod shows up as a failed tamper check. Open it from **History & rules** to search it, export it as CSV or JSON, clear it, or turn it off. It keeps the latest 5,000 entries.
+
 ## Settings
 
-Most settings are in the tray menu: position (top right, top center, bottom right, or bottom center), appearance (match system, dark, or light), sound, shortcuts, and open at login.
+Most settings are in the tray menu: position (top right, top center, bottom right, or bottom center), appearance (match system, dark, or light), sound, notes when a rule answers, shortcuts, and open at login. History is turned on or off in **History & rules**.
 
 The rest are in `~/.nod/config.json` (tray → **Show settings file**). Restart Nod after you edit it.
 
@@ -194,6 +229,8 @@ Anything that answers permission prompts for an AI agent is a security boundary,
 - The card is a sandboxed page with a strict Content Security Policy, and agent text is always shown as text, never as HTML.
 - Buttons wake up a moment after the card appears, so a click meant for the window underneath can't land on **Allow**.
 - Nod never approves Codex's hook for you. You trust it yourself, once, in Codex.
+- Rules are narrow on purpose: never-allow wins, and allow rules can't cover flagged, chained or partly matching requests. Every rule decision is shown and recorded.
+- The history masks secrets before writing, and chains its entries so tampering shows.
 
 Found a vulnerability? Please report it privately. See [SECURITY.md](SECURITY.md).
 
@@ -214,7 +251,7 @@ Nothing changes: the hook fails quietly and the agent asks you in its own window
 <details>
 <summary><b>Can Nod approve things on its own?</b></summary>
 <br>
-No. It has no auto-approve rules and no way to approve without you. To let an agent do something without asking, use the agent's own allow rules (Nod's <b>Always allow</b> adds one for Claude Code).
+Only through a rule you wrote, and even then never for anything Nod flags as risky, or for chained, piped or redirected commands. Without rules, never. And if Nod fails, the agent shows its own prompt: a failure never approves anything.
 </details>
 
 <details>
@@ -254,7 +291,8 @@ npm start              # run Nod from source
 npm test               # unit and integration tests (seconds)
 npm run e2e            # starts the real app and clicks through it
 npm run demo           # sends sample requests to a running Nod
-npm run screenshots    # re-renders the images in docs/images
+npm run screenshots    # re-renders the card images in docs/images
+npm run screenshots:panel  # re-renders the History & rules images
 npm run dist           # builds an installer for this OS into dist/
 ```
 

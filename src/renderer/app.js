@@ -8,6 +8,8 @@
   const { icon } = window.NodIcons;
   const stack = document.getElementById('stack');
   const live = document.getElementById('live');
+  const toastBox = document.getElementById('toasts');
+  const TOAST_MS = 3600;
 
   const OUTCOMES = {
     allowed: { tone: 'ok', icon: 'check', text: () => 'Allowed', sub: (agent) => `${agent} is continuing` },
@@ -390,7 +392,8 @@
   // ---------- rendering ----------
 
   function report() {
-    const height = stack.querySelector('.card') ? Math.ceil(document.body.getBoundingClientRect().height) : 0;
+    const showing = stack.querySelector('.card') || toastBox.querySelector('.toast');
+    const height = showing ? Math.ceil(document.body.getBoundingClientRect().height) : 0;
     if (height !== lastHeight) {
       lastHeight = height;
       api.reportSize(height);
@@ -540,6 +543,37 @@
     }
   }
 
+  // ---------- rule decisions ----------
+
+  /** A short note that one of your rules answered for you, so nothing happens out of sight. */
+  function showToast(t) {
+    const blocked = t.action === 'deny';
+    const node = el('div', `toast ${blocked ? 'blocked' : 'allowed'}`);
+    node.dataset.agent = t.agent;
+    const icon = el('div', 'toast-icon');
+    icon.append(window.NodIcons.icon(blocked ? 'shield' : 'check', 15));
+    const head = el('div', 'toast-head');
+    head.append(
+      el('span', 'toast-title', blocked ? 'Blocked by your rule' : 'Allowed by your rule'),
+      el('span', 'toast-from', [t.agentName, t.project].filter(Boolean).join(' · ')),
+    );
+    const text = el('div', 'toast-text', t.subject);
+    const rule = el('div', 'toast-rule', `${blocked ? 'Never allow' : 'Always allow'} ${t.pattern}${t.note ? ` · ${t.note}` : ''}`);
+    node.append(icon, head, text, rule);
+    toastBox.prepend(node);
+    while (toastBox.children.length > 3) toastBox.lastElementChild.remove();
+    announce(`${blocked ? 'Blocked' : 'Allowed'} by your rule: ${t.agentName}, ${lowerFirst(t.title)}`);
+    report();
+    if (settings.capture) return;
+    setTimeout(() => {
+      node.classList.add('leaving');
+      setTimeout(() => {
+        node.remove();
+        report();
+      }, 240);
+    }, TOAST_MS);
+  }
+
   // ---------- wiring ----------
 
   document.addEventListener('keydown', (event) => {
@@ -558,6 +592,7 @@
   new ResizeObserver(report).observe(document.body);
   api.onState(onState);
   api.onOutcome(onOutcome);
+  if (api.onToast) api.onToast(showToast);
   api.onVisible((visible) => document.body.classList.toggle('is-hidden', !visible));
   api.ready();
 })();

@@ -11,13 +11,13 @@ Coding agents pause and wait whenever they need permission. The prompt lives ins
 ## Goals
 
 1. **Answer from anywhere.** The card shows up over any app and never steals keyboard focus.
-2. **Fail open, never closed.** If Nod is closed, paused, crashes, or you don't answer, the agent falls back to its normal prompt. Nod can never hang an agent, and nothing is ever approved without you.
+2. **When anything fails, hand back to the agent.** If Nod is closed, paused, crashes, or you don't answer, the agent shows its own prompt, as if Nod weren't installed. A failure never approves anything, and Nod can never hang an agent. Nothing is approved unless you approve it, on the card or with a rule you wrote.
 3. **Show exactly what you're approving.** You see the full command, a diff for edits, or the URL, plus plain-language warnings for risky actions.
 4. **Work everywhere.** Windows, macOS, and Linux, with Claude Code and Codex.
 5. **Be easy to install and remove.** One command adds the hooks and one removes them. Every file it edits gets a backup first.
 6. **Be easy to contribute to.** No framework, no build step, and no runtime dependencies besides Electron.
 
-Out of scope for v1: auto-approval rules (use each agent's own allow rules), approvals from your phone, editing a command before you approve it, and chat apps like ChatGPT or claude.ai, which have no hook API.
+Out of scope for v1: approvals from your phone, editing a command before you approve it, and chat apps like ChatGPT or claude.ai, which have no hook API.
 
 ## How the agents let other programs answer
 
@@ -72,7 +72,10 @@ The HTTP request stays open, which makes it a long poll, until you decide. **The
 | Queue and rules | `src/core/controller.js` | Keeps waiting requests in order and enforces the decision rules: only the card on top can be answered, Allow waits out the arming delay, and every request gets exactly one answer. Plain logic with no Electron, so it's unit tested. |
 | Placement and shortcuts | `src/core/layout.js`, `src/core/keys.js` | Where the card sits on each display, and which global shortcuts are valid and how they're labeled on each platform. |
 | App shell | `src/main/*.js` | The window, tray menu, global shortcuts, settings, IPC, and the connect and disconnect dialogs. |
-| Card UI | `src/renderer/*` | Plain HTML, CSS, and JS. Display only: it never sees raw payloads, only the normalized card. |
+| Rules | `src/core/rules.js` | One set of never-allow and allow rules for every agent. Checks each request before a card is shown (see Rules and history). |
+| History | `src/core/history.js` | A local log of every request and who answered it, with secrets masked. |
+| Card UI | `src/renderer/index.html`, `app.js`, `styles.css` | Plain HTML, CSS, and JS. Display only: it never sees raw payloads, only the normalized card. |
+| History & rules window | `src/renderer/panel.*` | Browse and export the history, and add or remove rules. |
 
 ## Request lifecycle
 
@@ -127,6 +130,8 @@ Anything that can approve actions for an AI agent is a security boundary, so Nod
 8. **Risk hints.** Nod flags deletes, force pushes, scripts piped from the internet, admin rights, credential files, and edits to the agent's own settings or hooks. On risky actions, Allow becomes "Allow anyway".
 9. **Codex's trust review stays.** Nod never writes Codex's trust state. You approve the hook yourself in Codex.
 10. **Reversible setup.** Every edited file is backed up first. Uninstall removes only Nod's entries, and Codex's other hooks keep their positions so their trust isn't reset.
+11. **Rules are a narrow exception, not a bypass.** Never-allow rules always win. Allow rules never override a risk warning and only cover simple, fully visible requests (see Rules and history). Every decision a rule makes is shown briefly and written to the history.
+12. **The history keeps secrets out.** Values that look like API keys, tokens, passwords or credentials in URLs are masked before anything is written to disk.
 
 What Nod doesn't defend against: malware already running as your user. Such code can edit your agent settings directly, with or without Nod.
 
@@ -153,6 +158,47 @@ What Nod doesn't defend against: malware already running as your user. Such code
   timeoutMs: 600000
 }
 ```
+
+## Rules and history
+
+Nod's two safety features beyond the card itself.
+
+### Rules
+
+One rules file covers every agent: `~/.nod/rules.json`. You manage it from **History & rules** in the tray menu, from the card, or by hand.
+
+```json
+{
+  "version": 1,
+  "rules": [
+    { "id": "r1", "action": "deny", "agent": "any", "kind": "shell", "pattern": "*rm -rf /*", "note": "Never wipe a disk" },
+    { "id": "r2", "action": "allow", "agent": "any", "kind": "shell", "pattern": "npm test*", "project": "C:/code/acme-web" }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `action` | `deny`: never allow, so Nod answers no at once. `allow`: allow without asking. |
+| `agent` | `claude`, `codex`, or `any` |
+| `kind` | What the pattern is matched against: `shell` (the full command), `edit` (any change to files, new ones included; `write` means the same) and `read` (file paths, relative to the project), `web` (the host), `mcp` (`server/tool`), or `any` (never-allow rules only; checked against all of these, and `*` also crosses folders) |
+| `pattern` | `*` matches anything. In paths, `*` stays inside one folder and `**` crosses folders. |
+| `project` | The project folder the rule applies to. Leave it out for every project. |
+
+Each request is checked in this order:
+
+1. **Never-allow rules win.** If one matches, Nod answers no straight away, with the rule's note as the reason. A chained command (`a && b`, `a | b`, `a; b`) is checked part by part too, so putting something in front can't dodge a rule. Case doesn't matter here.
+2. **Rules never override a warning.** If the risk check flags the request, it comes to you, whatever the allow rules say.
+3. **Allow rules only cover simple, fully visible requests.** A command qualifies only without chaining, pipes, redirection or substitution, and it must match in full, case included. A change to several files qualifies only if every file matches.
+4. Anything else shows the card, as before.
+
+Rules match the full request, never the shortened text the card shows. An allow from a rule is the same answer as clicking Allow: Nod never grants more than the agent asked for. On a Codex card, **Always allow** creates a project rule for the command's prefix, such as `npm install*`. For interpreters like `node`, `python` or `bash`, where a prefix would allow any script, it uses the exact command instead. Claude Code cards keep Claude Code's own "always allow" rules.
+
+When a rule decides, a short card says so ("Blocked by your rule"), so nothing happens out of sight.
+
+### History
+
+Every request and its outcome is added to `~/.nod/history.jsonl` on your computer: when, which agent and project, what it asked, the risk level, and who answered it (you, a rule, the agent's own prompt, or the timeout). Values that look like secrets are masked before they're written. Each entry stores the SHA-256 hash of the one before it, so editing or removing an entry outside Nod breaks the chain, and the window says so. Trimming the oldest entries is expected and doesn't. The history keeps the latest 5,000 entries, and you can export it as JSON or CSV, clear it, or turn it off. CSV cells that a spreadsheet would run as a formula are escaped, because agents choose that text.
 
 ## Technology choices
 
@@ -182,7 +228,7 @@ What Nod doesn't defend against: malware already running as your user. Such code
 
 - **Unit** (`npm test`): risk rules, normalization for every tool type, patch parsing, diffing, decision JSON, setup merges, the queue rules, card placement, and shortcut parsing. They use temporary folders and never your real config.
 - **Integration** (`npm test`): server round trips (auth, Origin and Host checks, hang-up detection, pause) and the bridge (forwarding, and failing open when Nod is down). The exact Codex command is also run through the shell every way it might arrive: raw, wrapped in quotes, and escaped C-style.
-- **App end to end** (`npm run e2e`): starts the real app with a throwaway settings folder, sends hook requests the way an agent does, clicks the real buttons through the DevTools protocol, and checks every answer. It also builds and clicks the real tray menu to test pausing and moving the card.
+- **App end to end** (`npm run e2e`): starts the real app with a throwaway settings folder, sends hook requests the way an agent does, clicks the real buttons through the DevTools protocol, and checks every answer. It also builds and clicks the real tray menu to test pausing and moving the card, checks that rules answer (and refuse chained commands), that the history records every answer, and that the History & rules window lists and adds rules. Set `NOD_E2E_APP` to run it against a packaged build.
 - **Live agents:** `node scripts/verify-claude.js` runs a real `claude -p` session whose PermissionRequest hook points at Nod's server, answered with Deny. The hook is passed with `--settings`, so your own settings files are untouched. This checks the real payload shape without approving anything, and uses a little of your Claude usage. Codex was checked by hand in its desktop app: a real request reached the card, and Allow let the command run.
 - **Visual** (`npm run screenshots`): renders every card type offscreen into `docs/images/`.
 
@@ -190,6 +236,7 @@ What Nod doesn't defend against: malware already running as your user. Such code
 
 - Signed installers for each platform (the GitHub Actions workflow already builds unsigned ones).
 - An automated live check for Codex, like the one for Claude Code.
+- Enforce never-allow rules even in full-access modes, where agents never ask, by also listening to the agents' `PreToolUse` hooks.
 - More agents with blocking hooks: Gemini CLI, Cursor, and GitHub Copilot CLI.
 - Edit a Claude Code command before allowing it (`updatedInput`).
 - "Agent finished" notifications using `Stop` hooks.

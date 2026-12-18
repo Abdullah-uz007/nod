@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld('nod', {
   onOutcome(callback) {
     ipcRenderer.on('nod:outcome', (_event, outcome) => callback(outcome));
   },
+  onToast(callback) {
+    ipcRenderer.on('nod:toast', (_event, toast) => callback(toast));
+  },
   onVisible(callback) {
     ipcRenderer.on('nod:visible', (_event, visible) => callback(Boolean(visible)));
   },
