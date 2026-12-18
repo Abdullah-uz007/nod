@@ -124,6 +124,22 @@ class Cdp {
 
 const topCard = (selector = '') => `document.querySelector('.card:not(.done) ${selector}')`;
 
+/**
+ * Stops the app and every helper process it started. On macOS and Linux, Electron's helpers
+ * can outlive the main process and hold its output pipes open, which would keep this script
+ * running forever, so the whole process group goes.
+ */
+function stopApp(child) {
+  try {
+    if (process.platform === 'win32') child.kill();
+    else process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    /* already gone */
+  }
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+}
+
 async function main() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nod-e2e-'));
   const port = await freePort();
@@ -152,8 +168,17 @@ async function main() {
         CODEX_HOME: path.join(agentHome, 'codex'),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
+      // Its own process group on macOS and Linux, so stopApp can end all of it.
+      detached: process.platform !== 'win32',
     },
   );
+  // Never let a stuck run hang around: CI would wait for hours.
+  const watchdog = setTimeout(() => {
+    console.error('\nFAILED: the end-to-end test took longer than 5 minutes');
+    stopApp(app);
+    process.exit(1);
+  }, 5 * 60 * 1000);
+  watchdog.unref();
   const logs = [];
   app.stdout.on('data', (d) => logs.push(String(d)));
   app.stderr.on('data', (d) => logs.push(String(d)));
@@ -344,11 +369,12 @@ async function main() {
   } finally {
     cdp?.close();
     main?.close();
-    app.kill();
+    stopApp(app);
     await sleep(500);
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     fs.rmSync(agentHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 
-main();
+// Exit explicitly: nothing left over may keep the process alive.
+main().then(() => process.exit(process.exitCode || 0));
