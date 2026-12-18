@@ -12,7 +12,7 @@ It helps to include:
 - steps to reproduce
 - your operating system, and your Nod, Claude Code, and Codex versions
 
-You'll get a reply within a few days, and updates as the fix goes in.
+Nod is a personal project, so replies are best effort, but security reports come before anything else.
 
 ## In scope
 
