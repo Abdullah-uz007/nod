@@ -307,7 +307,9 @@ async function main() {
       assert.ok(labels.some((l) => /Claude Code/.test(l)) && labels.some((l) => /Codex/.test(l)), 'agent items');
       const position = menu.find((m) => m.label === 'Position').submenu;
       assert.deepEqual(position.filter((p) => p.checked).map((p) => p.label), ['Bottom right']);
-      assert.match(labels.find((l) => l.startsWith('Shortcuts')), /Alt\+Y allow/);
+      // macOS labels shortcuts with symbols (⌥⌘Y), Windows and Linux spell them out (Ctrl+Alt+Y).
+      const allowLabel = process.platform === 'darwin' ? /⌥⌘Y allow/ : /Alt\+Y allow/;
+      assert.match(labels.find((l) => l.startsWith('Shortcuts')), allowLabel);
     });
 
     await step('Changing the position moves the card', async () => {
