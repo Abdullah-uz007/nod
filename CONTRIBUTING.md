@@ -1,5 +1,7 @@
 # Contributing to Nod
 
+Nod is a personal project (see the README for the story), so it follows what I need day to day. Bug reports and fixes are very welcome. For anything bigger, please open an issue first, so we can check it fits before you spend time on it.
+
 Thanks for helping. Nod answers permission prompts for AI agents, which puts it on a security boundary, so a few rules matter more here than in most projects.
 
 ## Ground rules

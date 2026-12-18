@@ -4,10 +4,10 @@
 
 # Nod
 
-**The safety layer between you and your AI coding agents.**
+**My safety layer for AI coding agents.**
 
-When Claude Code or Codex needs your permission, a card pops up over whatever you're doing.<br>
-Read exactly what it wants, allow or deny it, and let your own rules handle the rest.
+When Claude Code or Codex needs my permission, a card pops up over whatever I'm doing.<br>
+I read exactly what it wants, allow or deny it, and my own rules handle the rest.
 
 <br>
 
@@ -16,23 +16,47 @@ Read exactly what it wants, allow or deny it, and let your own rules handle the 
   <img src="docs/images/hero-dark.png" width="508" alt="A Nod card on top of other windows. An agent asks to run a command, and the card shows the full command with Deny and Allow buttons.">
 </picture>
 
-Windows · macOS · Linux&nbsp;&nbsp;|&nbsp;&nbsp;Claude Code · Codex&nbsp;&nbsp;|&nbsp;&nbsp;MIT license
+[![CI](https://github.com/Abdullah-uz007/nod/actions/workflows/ci.yml/badge.svg)](https://github.com/Abdullah-uz007/nod/actions/workflows/ci.yml)&nbsp;&nbsp;Windows · macOS · Linux&nbsp;&nbsp;|&nbsp;&nbsp;Claude Code · Codex&nbsp;&nbsp;|&nbsp;&nbsp;MIT license
 
 </div>
 
-## Why
+> [!NOTE]
+> **A personal project.** I built Nod for my own workflow and I share it as it is. It isn't a product: there are no published releases and no support promises. You're welcome to read the code, run it from source, or fork it.
 
-Coding agents stop and wait whenever they need your OK. The question sits in a terminal or app you're not looking at, so the agent idles until you notice. Nod brings the question to you, on whatever screen you're on, without taking focus from what you're typing.
+## Why I built it
 
-- **See exactly what you're approving.** The full command with syntax colors, a diff for edits, a preview of new files, or the URL of a web request.
-- **Get warned in plain words.** Force pushes, recursive deletes, scripts piped from the internet, admin rights, credential files, and changes outside the project are flagged, and Allow waits a moment longer.
-- **One set of rules for every agent.** Never-allow rules stop things like `npm publish` or reading `~/.ssh` in Claude Code and Codex alike. Allow rules skip the card for simple commands you trust, but never for anything Nod flags.
-- **A history you can trust.** Every request, and who answered it, stays on your computer. Secrets are masked, and each entry is chained to the one before, so edits show. Export it as CSV or JSON.
-- **Stay in your flow.** The card never takes keyboard focus, so typing in your editor can't approve anything. Answer with a click or a global shortcut.
-- **Nothing breaks when Nod isn't there.** If Nod is closed, paused or crashes, or you don't answer, the agent shows its own prompt as if Nod weren't installed. A failure never approves anything.
-- **Run several agents at once.** Requests from different agents and sessions queue up with a counter.
-- **Keep it local.** A loopback-only server with a secret token. No accounts, no telemetry, no network calls, and it works the same with any login, API keys included.
-- **Read all of it.** No framework, no build step, and no runtime dependencies besides Electron.
+### The problem
+
+I use Claude Code and Codex every day. Both stop and ask before they run a command, change a file or open a web page, and I want them to. But the question waits inside their own window. I'd give an agent a task, switch to a browser tab or my editor, and come back later to find it had been waiting the whole time for me to click Allow.
+
+So every approval meant stopping what I was doing, finding the right window, reading the request and answering it. With a few sessions running, that happened all the time. And the more often you're asked, the easier it gets to click Allow without really reading, which defeats the point of being asked.
+
+### What I built
+
+I wanted the question to come to me instead. Nod is a small tray app: when an agent needs permission, a card slides in over whatever I'm working on. It shows exactly what the agent wants to do (the full command, the diff, or the web address), and I answer with a click or a keyboard shortcut without leaving the app I'm in.
+
+Then I added what I needed to actually trust it:
+
+- **Warnings in plain words** for risky actions like force pushes and recursive deletes, with a short delay before Allow works, so a stray click can't approve them.
+- **One set of rules for both agents.** Things I never want an agent to do, like publishing a package or touching `.env` files or `.ssh`, are blocked automatically in Claude Code and Codex alike. Simple commands I trust, like running the tests, skip the card.
+- **A history of every answer**, kept on my computer with secrets masked and a tamper check, so I can always see what my agents asked and who said yes.
+
+If Nod isn't running, nothing changes: the agents ask in their own windows, as they always did. I built it with Claude Code's help, and it has been answering that agent's questions ever since.
+
+### Why it stays personal
+
+Before polishing Nod for a public launch, I looked at what already exists. There are plenty of apps that bring agent prompts to your desktop or your phone, and Anthropic and OpenAI both offer their own ways to answer from somewhere else. So instead of turning Nod into another product, I kept it as my own tool: built around how I work, fully local, no accounts, and covering both of the agents I use. It's here in case the code or the idea is useful to someone else.
+
+## What it does
+
+- **Shows exactly what's being approved.** The full command with syntax colors, a diff for edits, a preview of new files, or the URL of a web request.
+- **Warns in plain words.** Force pushes, recursive deletes, scripts piped from the internet, admin rights, credential files, and changes outside the project are flagged, and Allow waits a moment longer.
+- **One set of rules for every agent.** Never-allow rules block things in Claude Code and Codex alike. Allow rules skip the card for simple commands, but never for anything Nod flags.
+- **Keeps a history you can trust.** Every request and who answered it, on your computer, with secrets masked and each entry chained to the one before, so edits show. Export it as CSV or JSON.
+- **Stays out of the way.** The card never takes keyboard focus, so typing in your editor can't approve anything. Several requests queue up with a counter.
+- **Never breaks the agent.** If Nod is closed, paused or crashes, or nobody answers, the agent shows its own prompt as if Nod weren't installed. A failure never approves anything.
+- **Stays local.** A loopback-only server with a secret token. No accounts, no telemetry, no network calls, and it works the same with any login, API keys included.
+- **Is small enough to read.** No framework, no build step, and no runtime dependencies besides Electron.
 
 ## Gallery
 
@@ -71,7 +95,7 @@ Coding agents stop and wait whenever they need your OK. The question sits in a t
   </tr>
 </table>
 
-## Get started
+## Run it yourself
 
 You'll need [Node.js](https://nodejs.org) 22.12 or later, and Claude Code 2.1 or later, a recent Codex app or CLI, or both.
 
@@ -94,7 +118,7 @@ Then try it without an agent:
 npm run demo
 ```
 
-Installers for each platform are on the [Releases page](../../releases/latest), or build one for your own system with `npm run dist` (it lands in `dist/`). They aren't code-signed yet:
+To have Nod start with your computer instead of running it from a terminal, build an installer for your system with `npm run dist` (it lands in `dist/`), install it, and turn on **Open at login** in the tray menu. The installer isn't code-signed, so the first run needs a click-through:
 
 - **Windows:** if SmartScreen warns you, choose **More info**, then **Run anyway**.
 - **macOS:** the first time, open **System Settings → Privacy & Security** and choose **Open Anyway** for Nod.
@@ -160,7 +184,7 @@ Codex, in `~/.codex/hooks.json`. Use full paths without spaces (on Windows, `dir
 |---|---|
 | Allow | Click **Allow**, or press `Ctrl+Alt+Y` (`⌥⌘Y` on macOS) |
 | Deny | Click **Deny**, or press `Ctrl+Alt+N` (`⌥⌘N` on macOS). The agent is told you said no, and tries another way. |
-| Always allow | Claude Code only. Saves the rule Claude Code suggested, such as `Bash(npm install:*)`, so it won't ask again. |
+| Always allow | Saves a rule so the agent won't ask again: on a Claude Code card, the rule Claude Code suggested (such as `Bash(npm install:*)`); on a Codex card, a Nod rule for that command. |
 | Answer in the agent | Click **Answer in Claude Code** or **Answer in Codex**. The agent's own prompt takes over. |
 | Take a break | Tray → **Pause**. Agents ask you directly until you resume. |
 | Review answers and set rules | Tray → **History & rules…** |
@@ -232,7 +256,7 @@ Anything that answers permission prompts for an AI agent is a security boundary,
 - Rules are narrow on purpose: never-allow wins, and allow rules can't cover flagged, chained or partly matching requests. Every rule decision is shown and recorded.
 - The history masks secrets before writing, and chains its entries so tampering shows.
 
-Found a vulnerability? Please report it privately. See [SECURITY.md](SECURITY.md).
+Found a vulnerability? Please report it privately, as described in [SECURITY.md](SECURITY.md).
 
 ## FAQ
 
@@ -300,18 +324,18 @@ Set `NOD_DEBUG=1` for logs and DevTools. Point `NOD_HOME`, `CLAUDE_CONFIG_DIR`, 
 
 ```
 bridge/          nod-hook.js: forwards Codex's hook to Nod, and fails open
-src/core/        server, card model, risk rules, setup (plain Node, no Electron)
+src/core/        server, card model, risk check, rules, history, setup (plain Node, no Electron)
 src/main/        Electron main process: window, tray, shortcuts
-src/renderer/    the card: plain HTML, CSS, and JavaScript
+src/renderer/    the card and the History & rules window: plain HTML, CSS, and JavaScript
 scripts/         setup and demo CLIs, tests, screenshots, icons
 ```
 
-Want to ship it under another name? Change `src/core/brand.js`, plus `name`, `productName`, and `build.appId` in `package.json`.
+Forking it for yourself under another name? Change `src/core/brand.js`, plus `name`, `productName`, and `build.appId` in `package.json`.
 
-Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+This is a personal project, so I can't promise to take feature requests, but bug reports and fixes are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
 [MIT](LICENSE)
 
-Nod is an independent open-source project, not affiliated with or endorsed by Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. Codex and ChatGPT are trademarks of OpenAI.
+Nod is an independent personal project, not affiliated with or endorsed by Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. Codex and ChatGPT are trademarks of OpenAI.
