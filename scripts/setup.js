@@ -23,12 +23,11 @@ const yellow = paint('33');
 const red = paint('31');
 
 const HOOK_SCRIPT = path.resolve(__dirname, '..', 'bridge', 'nod-hook.js');
+const NODE = setup.findNode() || process.execPath;
 
-function codexCommand() {
-  return setup.codexCommand({
-    hookPath: setup.windowsShortPath(setup.installBridge({ source: HOOK_SCRIPT })),
-    node: setup.windowsShortPath(process.execPath),
-  });
+function codexCommand(script, args) {
+  const short = setup.windowsShortPath;
+  return setup.codexCommand({ script: short(script), node: short(NODE), args });
 }
 
 const STATE = {
@@ -58,26 +57,30 @@ function reportChange(result, verb) {
 
 function connectClaude(config) {
   console.log(bold('\nClaude Code'));
-  const result = setup.installClaude({ port: config.port, token: config.token, timeoutSec: config.hookTimeoutSec });
-  reportChange(result, 'Added the Nod hook to');
+  const check = setup.claudeCheck({ script: setup.installCheck(), node: NODE });
+  const result = setup.installClaude({ port: config.port, token: config.token, timeoutSec: config.hookTimeoutSec, check });
+  reportChange(result, 'Added the Nod hooks to');
   console.log(`  ${dim('Restart running Claude Code sessions to pick it up.')}`);
 }
 
 function connectCodex() {
   console.log(bold('\nCodex'));
-  const result = setup.installCodex({ command: codexCommand() });
-  reportChange(result, 'Added the Nod hook to');
+  const result = setup.installCodex({
+    command: codexCommand(setup.installBridge({ source: HOOK_SCRIPT })),
+    checkCommand: codexCommand(setup.installCheck(), `codex ${setup.CODEX_TIMEOUT_SEC}`),
+  });
+  reportChange(result, 'Added the Nod hooks to');
   for (const warning of result.warnings) console.log(`  ${yellow('!')} ${warning}`);
   console.log(`  ${yellow('One more step:')} Codex runs a new hook only after you approve it.`);
-  console.log(`    Codex app: Settings → Hooks (or the "Review hooks" prompt), then trust the Nod hook.`);
-  console.log(`    Codex CLI: run /hooks and trust it.`);
+  console.log(`    Codex app: Settings → Hooks (or the "Review hooks" prompt), then trust both Nod hooks.`);
+  console.log(`    Codex CLI: run /hooks and trust them.`);
 }
 
 function disconnect(agent) {
   console.log(bold(`\n${agent === 'claude' ? 'Claude Code' : 'Codex'}`));
   const result = agent === 'claude' ? setup.uninstallClaude() : setup.uninstallCodex();
   if (!result.changed) console.log(`  ${dim('Nothing to remove.')}`);
-  else reportChange(result, 'Removed the Nod hook from');
+  else reportChange(result, 'Removed the Nod hooks from');
 }
 
 function main(argv) {

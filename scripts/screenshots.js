@@ -35,19 +35,25 @@ const SCENES = [
   { file: 'claude-write-dark.png', theme: 'dark', demos: ['claude-write'] },
   { file: 'claude-mcp-light.png', theme: 'light', demos: ['claude-mcp'] },
   { file: 'claude-powershell-dark.png', theme: 'dark', demos: ['claude-powershell'] },
+  {
+    file: 'codex-always-ask-dark.png',
+    theme: 'dark',
+    demos: ['codex-push'],
+    card: { rule: { pattern: 'git push*', note: 'I want to see every push' }, held: true, alwaysAllow: null },
+  },
   { file: 'outcome-allowed-dark.png', theme: 'dark', demos: ['claude-bash'], outcome: 'allowed' },
   { file: 'outcome-denied-light.png', theme: 'light', demos: ['codex-push'], outcome: 'denied' },
 ];
 
 const filter = process.argv.slice(2).find((a) => !a.startsWith('-') && !a.endsWith('.js'));
 
-function cardsFor(names) {
+function cardsFor(names, extra = {}) {
   const all = demoPayloads('darwin');
   const now = Date.now();
   return names.map((name, i) => {
     const demo = all.find((d) => d.name === name);
     const card = normalize(demo.agent, demo.payload, { now: now - 95000, timeoutMs: 600000 });
-    return { ...JSON.parse(JSON.stringify(card)), id: `demo-${i}-${name}` };
+    return { ...JSON.parse(JSON.stringify(card)), ...extra, id: `demo-${i}-${name}` };
   });
 }
 
@@ -68,7 +74,7 @@ function shoot(scene) {
         zoomFactor: 1,
       },
     });
-    const cards = cardsFor(scene.demos);
+    const cards = cardsFor(scene.demos, scene.card);
     const failsafe = setTimeout(() => finish(new Error(`timed out: ${scene.file}`)), 20000);
     let height = 0;
     let settle = null;

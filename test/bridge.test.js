@@ -8,7 +8,7 @@ const { spawn } = require('node:child_process');
 const { NodServer } = require('../src/core/server');
 const { buildResponse } = require('../src/core/decisions');
 const setup = require('../src/core/setup');
-const { tempDir } = require('./helpers');
+const { tempDir, codexShells } = require('./helpers');
 
 const HOOK = path.join(__dirname, '..', 'bridge', 'nod-hook.js');
 const TOKEN = 'd'.repeat(64);
@@ -72,22 +72,6 @@ test('fails open with no config and with bad input', async () => {
   assert.deepEqual([garbage.code, garbage.stdout], [0, '']);
 });
 
-// Codex runs the hook command through the system shell. Build the command exactly like setup
-// does and run it the ways a shell might receive it, to be sure it arrives intact.
-function shellRuns(command) {
-  if (process.platform !== 'win32') {
-    return [{ name: 'sh -c', file: '/bin/sh', args: ['-c', command], verbatim: false }];
-  }
-  const comspec = process.env.ComSpec || 'cmd.exe';
-  return [
-    { name: 'cmd /C <command>', file: comspec, args: ['/d', '/c', command], verbatim: true },
-    { name: 'cmd /C "<command>"', file: comspec, args: ['/d', '/c', `"${command}"`], verbatim: true },
-    { name: 'cmd /S /C "<command>"', file: comspec, args: ['/d', '/s', '/c', `"${command}"`], verbatim: true },
-    // How a program that quotes each argument C-style (Rust's .arg) would pass it.
-    { name: 'cmd /C "escaped"', file: comspec, args: ['/d', '/c', command], verbatim: false, escaped: true },
-  ];
-}
-
 let electronBinary = null;
 try {
   electronBinary = require('electron');
@@ -96,26 +80,19 @@ try {
   /* Electron's binary isn't downloaded; skip the packaged-app check */
 }
 
-async function survivesShell(command) {
-  // A command with quotes in it can't survive C-style escaping on its way to cmd.exe. Setup
-  // avoids quotes with short 8.3 paths, but some drives have those turned off.
-  const quoted = /["']/.test(command);
-  for (const run of shellRuns(command)) {
-    if (quoted && run.escaped) continue;
+/** Codex runs the hook command in a shell. Run it the same ways, to be sure it arrives intact. */
+async function survivesShell(command, cwd = tempDir()) {
+  for (const [file, args, options] of codexShells(command)) {
     server.once('request', (r) => server.respond(r.id, buildResponse('codex', 'allow')));
     const res = await new Promise((resolve) => {
-      const child = spawn(run.file, run.args, {
-        env: { ...process.env, NOD_HOME: nodHome },
-        windowsVerbatimArguments: run.verbatim,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      const child = spawn(file, args, { cwd, env: { ...process.env, NOD_HOME: nodHome }, stdio: ['pipe', 'pipe', 'pipe'], ...options });
       let stdout = '';
       child.stdout.on('data', (c) => (stdout += c));
       child.on('close', (code) => resolve({ code, stdout }));
       child.stdin.end(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'npm test' } }));
     });
-    assert.equal(res.code, 0, run.name);
-    assert.equal(JSON.parse(res.stdout).hookSpecificOutput.decision.behavior, 'allow', run.name);
+    assert.equal(res.code, 0, file);
+    assert.equal(JSON.parse(res.stdout).hookSpecificOutput.decision.behavior, 'allow', file);
   }
 }
 
@@ -136,13 +113,23 @@ test('short paths: spaces go away on Windows, nothing changes elsewhere', { skip
 
 test('the installed command survives the shell', () =>
   survivesShell(
-    setup.codexCommand({ hookPath: setup.windowsShortPath(HOOK), node: setup.windowsShortPath(process.execPath) }),
+    setup.codexCommand({ script: setup.windowsShortPath(HOOK), node: setup.windowsShortPath(process.execPath) }),
   ));
+
+test('so does one from a folder with an unusual name, and nothing in the project runs instead', () => {
+  const folder = path.join(tempDir(), "it's R & D (x64)");
+  fs.mkdirSync(folder);
+  const script = path.join(folder, 'nod-hook.js');
+  fs.copyFileSync(HOOK, script);
+  const project = tempDir();
+  for (const name of [path.basename(process.execPath), 'cmd.exe', 'nod-hook.js']) fs.writeFileSync(path.join(project, name), 'not a program');
+  return survivesShell(setup.codexCommand({ script, node: process.execPath, runAsNode: true }), project);
+});
 
 test('the packaged-app command survives the shell too', { skip: !electronBinary && 'Electron is not installed' }, () =>
   survivesShell(
     setup.codexCommand({
-      hookPath: setup.windowsShortPath(HOOK),
+      script: setup.windowsShortPath(HOOK),
       node: setup.windowsShortPath(electronBinary),
       runAsNode: true,
     }),

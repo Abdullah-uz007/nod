@@ -6,7 +6,7 @@
 
 const path = require('node:path');
 const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
-const { describeRule } = require('../core/rules');
+const { describeRule, ACTIONS } = require('../core/rules');
 
 const ROOT = path.join(__dirname, '..', '..');
 const PAGE = path.join(ROOT, 'src', 'renderer', 'panel.html');
@@ -46,12 +46,14 @@ class Panel {
    * @param {import('../core/rules').RuleStore} o.rules
    * @param {import('../core/history').History} o.history
    * @param {(on: boolean) => void} o.setHistoryEnabled
+   * @param {() => {agent: string, state: string, checkedAt: number|null}[]} o.coverage  Where rules hold.
    * @param {boolean} [o.debug]
    */
-  constructor({ rules, history, setHistoryEnabled, debug = false }) {
+  constructor({ rules, history, setHistoryEnabled, coverage, debug = false }) {
     this.rules = rules;
     this.history = history;
     this.setHistoryEnabled = setHistoryEnabled;
+    this.coverage = coverage;
     this.debug = debug;
     this.win = null;
     this.wire();
@@ -78,6 +80,7 @@ class Panel {
       rules: this.rules.list().map((r) => ({ ...r, description: describeRule(r) })),
       problems: this.rules.problems,
       rulesError: this.rules.error,
+      coverage: this.coverage(),
     };
   }
 
@@ -101,7 +104,7 @@ class Panel {
     handle('panel:remove-rule', (id) => ({ ok: this.rules.remove(String(id)) }));
 
     handle('panel:suggest', (entryId, action) => {
-      if (action !== 'allow' && action !== 'deny') return null;
+      if (!ACTIONS.includes(action)) return null;
       const entry = this.history.readAll().find((e) => e.id === String(entryId));
       return entry ? this.rules.suggest(targetFromEntry(entry), action) : null;
     });
