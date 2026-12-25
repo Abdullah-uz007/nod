@@ -20,7 +20,7 @@ Nod is a personal project, so replies are best effort, but security reports come
 - Getting around the token, `Origin`, or `Host` checks.
 - Script or HTML injection in the card through text an agent sends.
 - Ways to make Nod hang an agent, or approve when it should fall back to the agent's own prompt.
-- Ways around the rules: an allow rule that approves a request Nod flags, a chained command, or a request it only partly matches; or a request that slips past a never-allow rule.
+- Ways around the rules: an allow rule that approves a request Nod flags, a chained command, or a request it only partly matches; or a request that slips past a never-allow or always-ask rule. The README lists [what rules can't see](README.md#what-rules-cant-see) by design.
 - Secrets that reach the history file unmasked, or history edits that the tamper check misses.
 - Setup damaging or losing an agent's settings.
 

@@ -28,16 +28,32 @@
   const BY = { you: 'by you', rule: 'by a rule', agent: 'in the agent', timeout: 'no answer', pause: 'while paused' };
   const KINDS = { shell: 'Commands', edit: 'File changes', read: 'File reads', web: 'Websites', mcp: 'MCP tools', any: 'Anything' };
   const AGENTS = { any: 'Any agent', claude: 'Claude Code', codex: 'Codex' };
+  // In the order Nod checks them.
+  const ACTIONS = {
+    deny: { label: 'Never allow', tone: 'no', note: 'Why. The agent sees this when the rule blocks it.' },
+    ask: { label: 'Always ask', tone: 'careful', note: 'Why. You see this on the card.' },
+    allow: { label: 'Always allow', tone: 'ok', note: 'Why you allow this' },
+  };
+  const COVERAGE = {
+    on: 'your rules are checked before every action, in every mode.',
+    waiting: "connected, but the rule check hasn't run yet.",
+    outdated: 'reconnect it from the tray menu. Until then, rules only apply when it asks for permission.',
+    off: "not connected, so your rules don't apply to it. Connect it from the tray menu.",
+  };
+  const NEXT_STEP = {
+    claude: 'Restart sessions that were already open.',
+    codex: "Codex runs it once you trust Nod's hooks: Settings → Hooks in the app, /hooks in the terminal.",
+  };
   const HELP = {
-    shell: '* matches anything: "npm test*" covers npm test and its options. Never-allow rules also check each part of a chained command.',
+    shell: '* matches anything: "git push*" covers git push and its options. Never-allow and always-ask rules also look inside chained commands.',
     edit: 'A path in the project. * stays in one folder and ** crosses folders, as in "src/**". Without a folder, ".env*" matches that name anywhere.',
-    read: 'A path in the project or a full path, such as C:/Users/you/.ssh/**. Without a folder, a pattern matches the file name anywhere.',
+    read: 'A path in the project or a full path, such as ~/.ssh/**. Without a folder, a pattern matches the file name anywhere.',
     web: 'A host name: "*.stripe.com" covers docs.stripe.com and dashboard.stripe.com.',
     mcp: 'server/tool, as in "github/create_pull_request". "github/*" covers every tool of that server.',
-    any: 'Checked against commands, file paths, hosts and MCP tools, where * matches anything. Never-allow rules only.',
+    any: 'Checked against commands, file paths, hosts and MCP tools, where * matches anything. Not for always-allow rules.',
   };
 
-  let state = { history: [], rules: [], problems: [], rulesError: null, historyEnabled: true };
+  let state = { history: [], rules: [], problems: [], rulesError: null, historyEnabled: true, coverage: [] };
   let filter = 'all';
   let query = '';
   let action = 'deny';
@@ -125,6 +141,9 @@
     subject.title = e.subject;
     what.append(meta, subject);
     if (e.risk && e.risk !== 'none' && e.reasons && e.reasons.length) what.append(el('div', 'reasons', e.reasons.join(' · ')));
+    if (e.rule && e.rule.action === 'ask') {
+      what.append(el('div', 'reasons', e.rule.note || `Your rule: always ask about ${e.rule.pattern}`));
+    }
 
     const result = el('div', 'result');
     result.append(el('span', `chip ${outcome.tone}`, outcome.label));
@@ -133,10 +152,7 @@
     result.append(el('span', 'by', by));
 
     const actions = el('div', 'actions');
-    actions.append(
-      smallButton('Never allow…', () => ruleFrom(e, 'deny')),
-      smallButton('Always allow…', () => ruleFrom(e, 'allow')),
-    );
+    actions.append(...Object.keys(ACTIONS).map((a) => smallButton(`${ACTIONS[a].label}…`, () => ruleFrom(e, a))));
     row.append(whenBox, what, result, actions);
     return row;
   }
@@ -226,6 +242,7 @@
     any.disabled = next === 'allow';
     if (next === 'allow' && $('#kind').value === 'any') $('#kind').value = 'shell';
     $('#rule-form').dataset.action = next;
+    $('#note').placeholder = ACTIONS[next].note;
     updateHelp();
   }
 
@@ -246,7 +263,7 @@
 
   function ruleRow(rule) {
     const row = el('li', `rule ${rule.action}`);
-    row.append(el('span', `chip ${rule.action === 'deny' ? 'no' : 'ok'}`, rule.action === 'deny' ? 'Never allow' : 'Always allow'));
+    row.append(el('span', `chip ${ACTIONS[rule.action].tone}`, ACTIONS[rule.action].label));
     const body = el('div', 'rule-body');
     body.append(el('code', 'pattern', rule.pattern));
     const meta = [KINDS[rule.kind] || rule.kind, AGENTS[rule.agent] || rule.agent];
@@ -265,10 +282,21 @@
     return row;
   }
 
+  function coverageRow({ agent, state: now, checkedAt }) {
+    const row = el('li', now === 'on' ? 'on' : 'off');
+    const text = now === 'waiting' ? `${COVERAGE.waiting} ${NEXT_STEP[agent]}` : COVERAGE[now];
+    row.append(el('span', 'dot'), el('strong', null, `${AGENTS[agent]}:`), ` ${text}`);
+    if (now === 'on' && checkedAt) {
+      const { time, day } = when(checkedAt);
+      row.title = `Last check: ${day}, ${time}`;
+    }
+    return row;
+  }
+
   function renderRules() {
-    const deny = state.rules.filter((r) => r.action === 'deny');
-    const allow = state.rules.filter((r) => r.action === 'allow');
-    $('#rule-list').replaceChildren(...[...deny, ...allow].map(ruleRow));
+    $('#coverage').replaceChildren(...state.coverage.map(coverageRow));
+    const sorted = Object.keys(ACTIONS).flatMap((a) => state.rules.filter((r) => r.action === a));
+    $('#rule-list').replaceChildren(...sorted.map(ruleRow));
     $('#rule-count').textContent = state.rules.length ? String(state.rules.length) : '';
     const empty = $('#rules-empty');
     empty.hidden = state.rules.length > 0;
@@ -277,7 +305,7 @@
     const problems = $('#problems');
     if (state.rulesError) {
       problems.hidden = false;
-      problems.textContent = `${state.rulesError}. Until it's fixed, no rules apply and every request comes to you.`;
+      problems.textContent = `${state.rulesError}. Until it's fixed, Nod can't tell what you never allow, so it asks you about everything.`;
     } else if (state.problems.length) {
       problems.hidden = false;
       problems.textContent = `rules.json has ${state.problems.length} rule${state.problems.length === 1 ? '' : 's'} Nod can't use: ${state.problems
@@ -321,7 +349,7 @@
     error.hidden = true;
     $('#pattern').value = '';
     $('#note').value = '';
-    notice(`Added: ${result.rule.action === 'deny' ? 'never allow' : 'always allow'} "${result.rule.pattern}".`);
+    notice(`Added: ${ACTIONS[result.rule.action].label.toLowerCase()} "${result.rule.pattern}".`);
     load();
   });
 

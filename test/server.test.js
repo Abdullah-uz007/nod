@@ -99,6 +99,26 @@ test('answers at once with no decision while paused', async () => {
   assert.equal(fired, false);
 });
 
+test('what the rule check reports gets through while paused', async () => {
+  server.setPaused(true);
+  const seen = once(server, 'request');
+  const { done } = send(port, { body: { hook_event_name: 'PreToolUse', tool_name: 'Bash' }, headers: auth });
+  const request = await seen;
+  server.setPaused(false);
+  assert.equal(request.paused, true);
+  server.respond(request.id, null);
+  assert.equal((await done).status, 200);
+});
+
+test('the rule check can ask for a shorter wait', async () => {
+  const seen = once(server, 'request');
+  const cancelled = once(server, 'cancel');
+  const res = await send(port, { path: '/v1/hooks/codex?wait=1', body: { tool_name: 'Bash' }, headers: auth }).done;
+  assert.equal(res.text, '');
+  assert.equal((await seen).waitMs, 1000);
+  assert.equal((await cancelled).reason, 'expired');
+});
+
 test('gives up with no decision after maxHoldMs', async () => {
   const short = new NodServer({ port: 0, token: TOKEN, maxHoldMs: 150 });
   const p = await short.start();

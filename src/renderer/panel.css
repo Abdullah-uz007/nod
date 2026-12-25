@@ -482,6 +482,11 @@ input[type='search'] {
   background: var(--no-bg);
 }
 
+.chip.careful {
+  color: var(--careful);
+  background: var(--careful-bg);
+}
+
 .chip.muted {
   color: var(--text-2);
   background: var(--chip);
@@ -539,6 +544,45 @@ input[type='search'] {
   color: var(--text);
 }
 
+.coverage {
+  display: grid;
+  gap: 4px;
+  max-width: 760px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.coverage:empty {
+  display: none;
+}
+
+.coverage li {
+  position: relative;
+  padding-left: 16px;
+}
+
+.coverage .dot {
+  position: absolute;
+  top: 6px;
+  left: 1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--careful);
+}
+
+.coverage .on .dot {
+  background: var(--ok);
+}
+
+.coverage strong {
+  color: var(--text);
+  font-weight: 550;
+}
+
 .rule-form {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -557,6 +601,10 @@ input[type='search'] {
 
 .rule-form[data-action='deny'] .action button[aria-pressed='true'] {
   color: var(--no);
+}
+
+.rule-form[data-action='ask'] .action button[aria-pressed='true'] {
+  color: var(--careful);
 }
 
 .rule-form[data-action='allow'] .action button[aria-pressed='true'] {

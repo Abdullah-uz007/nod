@@ -38,6 +38,15 @@ test('records who answered what, newest first', () => {
   assert.deepEqual(first.target, { command: 'npm test' });
 });
 
+test("remembers why Nod asked, also when it wasn't one of your rules", () => {
+  const { history } = store();
+  history.record({ card: card('git push'), outcome: 'allowed', by: 'you', rule: { id: 'r_abc123', action: 'ask', pattern: 'git push*', note: 'x' } });
+  history.record({ card: card('ls'), outcome: 'allowed', by: 'you', rule: { id: 'nod', action: 'ask', pattern: '*', note: "Can't read it", builtIn: true } });
+  const [builtIn, yours] = history.list().map((e) => e.rule);
+  assert.deepEqual(yours, { id: 'r_abc123', action: 'ask', pattern: 'git push*' });
+  assert.deepEqual(builtIn, { id: 'nod', action: 'ask', pattern: '*', note: "Can't read it" });
+});
+
 test('secrets are masked before anything is written', () => {
   const { file, history } = store();
   const leaks = [
