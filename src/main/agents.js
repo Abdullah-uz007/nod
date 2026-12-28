@@ -8,30 +8,49 @@ const { app, dialog } = require('electron');
 const brand = require('../core/brand');
 const setup = require('../core/setup');
 
-// The Codex hook runs a copy of the bridge kept in Nod's own folder (see setup.installBridge),
-// so its command survives app updates and project moves. (An AppImage even runs from a new
-// temporary folder every time it starts.)
+// The hooks run copies of Nod's scripts kept in its own folder (see setup.installBridge and
+// setup.installCheck), so their commands survive app updates and project moves. (An AppImage
+// even runs from a new temporary folder every time it starts.)
 const bridgeSource = () =>
   app.isPackaged
     ? path.join(process.resourcesPath, 'bridge', 'nod-hook.js')
     : path.join(app.getAppPath(), 'bridge', 'nod-hook.js');
 
-/** Keeps an installed bridge copy in step with this version of Nod. */
+/** Keeps installed copies of Nod's scripts in step with this version of Nod. */
 function refreshBridge() {
   setup.refreshBridge({ source: bridgeSource() });
 }
 
+/** Nod's own runtime, so Node doesn't need to be installed. */
+const ownRuntime = () => ({ node: process.env.APPIMAGE || process.execPath, runAsNode: true });
+
+function nodeOnPath() {
+  const node = setup.findNode();
+  return node ? { node } : null;
+}
+
+/** The rule check runs before every action, so it uses Node when it's there: that starts faster. */
+const checkRuntime = () => nodeOnPath() || ownRuntime();
+
+function codexCommand(script, { node, runAsNode }, args) {
+  const short = setup.windowsShortPath;
+  return setup.codexCommand({ script: short(script), node: short(node), runAsNode, args });
+}
+
 /** The command Codex runs for each approval. */
 function bridgeCommand() {
-  const short = setup.windowsShortPath;
-  const hookPath = short(setup.installBridge({ source: bridgeSource() }));
-  if (!app.isPackaged) {
-    const node = setup.onPath('node');
-    if (node) return setup.codexCommand({ hookPath, node: short(node) });
-  }
-  // Packaged builds run the bridge with Nod's own runtime, so Node doesn't need to be installed.
-  const runtime = process.env.APPIMAGE || process.execPath;
-  return setup.codexCommand({ hookPath, node: short(runtime), runAsNode: true });
+  const runtime = (!app.isPackaged && nodeOnPath()) || ownRuntime();
+  return codexCommand(setup.installBridge({ source: bridgeSource() }), runtime);
+}
+
+/** The command Codex runs before each action. */
+function checkCommand() {
+  return codexCommand(setup.installCheck(), checkRuntime(), `codex ${setup.CODEX_TIMEOUT_SEC}`);
+}
+
+/** The program Claude Code runs before each action. */
+function claudeCheck() {
+  return setup.claudeCheck({ script: setup.installCheck(), ...checkRuntime() });
 }
 
 function safely(fn, fallback) {
@@ -47,7 +66,31 @@ function status(config) {
     installed: safely(() => setup.detect(), { claude: false, codex: false }),
     claude: safely(() => setup.statusClaude({ port: config.port, token: config.token, timeoutSec: config.hookTimeoutSec }), 'off'),
     codex: safely(() => setup.statusCodex({}), 'off'),
+    checked: { claude: setup.checkedAt('claude'), codex: setup.checkedAt('codex') },
   };
+}
+
+/**
+ * Whether never-allow and always-ask rules hold in every mode, for each agent on this computer:
+ * 'on', 'waiting' (connected, but the check hasn't run yet), 'outdated' (reconnect) or 'off'.
+ */
+function coverage(config) {
+  const now = status(config);
+  return ['claude', 'codex']
+    .filter((agent) => now.installed[agent] || now[agent] !== 'off')
+    .map((agent) => ({
+      agent,
+      state: now[agent] === 'on' && !now.checked[agent] ? 'waiting' : now[agent],
+      checkedAt: now.checked[agent],
+    }));
+}
+
+function installClaude(config) {
+  return setup.installClaude({ port: config.port, token: config.token, timeoutSec: config.hookTimeoutSec, check: claudeCheck() });
+}
+
+function installCodex() {
+  return setup.installCodex({ command: bridgeCommand(), checkCommand: checkCommand() });
 }
 
 /** A menu bar app isn't the active app on macOS, so its dialogs could open behind other windows. */
@@ -88,14 +131,17 @@ async function connectClaude(config) {
     title: 'Connect Claude Code',
     message: `Connect Claude Code to ${brand.name}?`,
     detail:
-      `${brand.name} will add a permission hook to:\n${file}\n\n` +
+      `${brand.name} will add two hooks to:\n${file}\n\n` +
+      '• One brings permission questions to the card.\n' +
+      '• One checks your never-allow and always-ask rules before every action, in every mode. ' +
+      'It adds about a tenth of a second to each.\n\n' +
       'Your other settings stay as they are, and the file is backed up first. ' +
-      `If ${brand.name} isn't running, Claude Code asks you in its own window as usual.`,
+      `If ${brand.name} isn't running, Claude Code asks you in its own window as usual, and those rules still hold.`,
     ok: 'Connect',
   });
   if (!go) return false;
   try {
-    const result = setup.installClaude({ port: config.port, token: config.token, timeoutSec: config.hookTimeoutSec });
+    const result = installClaude(config);
     await inform({
       title: 'Claude Code connected',
       message: 'Claude Code is connected',
@@ -113,7 +159,9 @@ async function disconnectClaude() {
   const go = await confirm({
     title: 'Disconnect Claude Code',
     message: 'Disconnect Claude Code?',
-    detail: `${brand.name} will remove its hook from:\n${file}\n\nClaude Code goes back to asking in its own window.`,
+    detail:
+      `${brand.name} will remove its hooks from:\n${file}\n\n` +
+      'Claude Code goes back to asking in its own window, and your Nod rules no longer apply to it.',
     ok: 'Disconnect',
   });
   if (!go) return false;
@@ -128,9 +176,9 @@ async function disconnectClaude() {
 
 const CODEX_TRUST =
   'Codex runs a new hook only after you approve it:\n' +
-  '• Codex app: open Settings → Hooks (or the "Review hooks" prompt) and trust the Nod hook.\n' +
-  '• Codex CLI: run /hooks and trust it.\n\n' +
-  'Until then, Codex keeps asking you in its own window.';
+  '• Codex app: open Settings → Hooks (or the "Review hooks" prompt) and trust both Nod hooks.\n' +
+  '• Codex CLI: run /hooks and trust them.\n\n' +
+  'Until then, Codex keeps asking you in its own window, and your rules don\'t apply to it.';
 
 async function connectCodex() {
   const file = setup.codexHooksPath();
@@ -138,14 +186,17 @@ async function connectCodex() {
     title: 'Connect Codex',
     message: `Connect Codex to ${brand.name}?`,
     detail:
-      `${brand.name} will add a permission hook to:\n${file}\n\n` +
+      `${brand.name} will add two hooks to:\n${file}\n\n` +
+      '• One brings permission questions to the card.\n' +
+      '• One checks your never-allow and always-ask rules before every action, in every mode. ' +
+      `It adds about a ${process.platform === 'win32' ? 'third' : 'tenth'} of a second to each.\n\n` +
       'Other hooks stay as they are, and the file is backed up first. ' +
-      'Codex will ask you to approve the new hook once.',
+      'Codex will ask you to approve the new hooks once.',
     ok: 'Connect',
   });
   if (!go) return false;
   try {
-    const result = setup.installCodex({ command: bridgeCommand() });
+    const result = installCodex();
     const warnings = result.warnings.length ? `\n\nHeads up:\n• ${result.warnings.join('\n• ')}` : '';
     await inform({
       title: 'Codex connected',
@@ -164,7 +215,9 @@ async function disconnectCodex() {
   const go = await confirm({
     title: 'Disconnect Codex',
     message: 'Disconnect Codex?',
-    detail: `${brand.name} will remove its hook from:\n${file}\n\nCodex goes back to asking in its own window.`,
+    detail:
+      `${brand.name} will remove its hooks from:\n${file}\n\n` +
+      'Codex goes back to asking in its own window, and your Nod rules no longer apply to it.',
     ok: 'Disconnect',
   });
   if (!go) return false;
@@ -177,4 +230,15 @@ async function disconnectCodex() {
   }
 }
 
-module.exports = { status, bridgeCommand, refreshBridge, bringForward, connectClaude, disconnectClaude, connectCodex, disconnectCodex };
+module.exports = {
+  status,
+  coverage,
+  installClaude,
+  installCodex,
+  refreshBridge,
+  bringForward,
+  connectClaude,
+  disconnectClaude,
+  connectCodex,
+  disconnectCodex,
+};

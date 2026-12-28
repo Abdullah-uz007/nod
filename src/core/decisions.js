@@ -1,7 +1,7 @@
 'use strict';
 
-// Builds the exact JSON each agent expects back from its PermissionRequest hook.
-// Returning null means "no decision": the agent shows its own prompt instead.
+// Builds the exact JSON each agent expects back from its hooks. From PermissionRequest, null
+// means "no decision": the agent shows its own prompt instead.
 
 const ACTIONS = Object.freeze(['allow', 'always', 'deny', 'defer']);
 
@@ -34,4 +34,12 @@ function buildResponse(agent, action, { suggestion = null, message = null } = {}
   }
 }
 
-module.exports = { buildResponse, ACTIONS, DENY_MESSAGE };
+/**
+ * The answer to the check before each action (the PreToolUse hook, see check.js).
+ * @param {'allow'|'ask'|'deny'} permissionDecision  "ask" is for Claude Code only.
+ */
+function buildCheck(permissionDecision, permissionDecisionReason) {
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } };
+}
+
+module.exports = { buildResponse, buildCheck, ACTIONS, DENY_MESSAGE };

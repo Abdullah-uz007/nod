@@ -1,6 +1,7 @@
 'use strict';
 
-// Adds and removes Nod's PermissionRequest hooks in each agent's config.
+// Adds and removes Nod's two hooks in each agent's config: PermissionRequest brings the
+// agent's questions to the card, and PreToolUse checks your rules before every action.
 //
 // Rules this module follows:
 // - Back up a file before changing it, and never touch a file it can't parse.
@@ -12,11 +13,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { nodHome } = require('./config');
+const { nodHome, checkedPath } = require('./config');
+const { bundle } = require('./bundle');
 
 const STATUS_MESSAGE = 'Waiting for your answer in Nod';
+const CHECK_MESSAGE = 'Checking your Nod rules';
 const CLAUDE_URL_RE = /^http:\/\/(127\.0\.0\.1|localhost):\d+\/v1\/hooks\/claude$/;
 const CODEX_CMD_RE = /nod-hook\.js/;
+const CHECK_RE = /nod-rules\.js/;
 
 function isObj(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -58,6 +62,18 @@ function onPath(command, env = process.env, platform = process.platform) {
     }
   }
   return null;
+}
+
+/**
+ * Node's full path, for hooks that have to keep finding it, or null. The entry on PATH outlives
+ * updates, where the real folder often has the version in its name.
+ */
+function findNode(env = process.env, platform = process.platform) {
+  const node = onPath('node', env, platform);
+  // Claude Code starts the program without a shell, so a .cmd file won't do.
+  if (!node || (platform === 'win32' && !/\.exe$/i.test(node))) return null;
+  // fnm's entry is the exception: it lasts as long as the terminal it was made for.
+  return node.includes('fnm_multishells') ? fs.realpathSync(node) : node;
 }
 
 /** Which agents look installed on this machine. */
@@ -138,6 +154,26 @@ function findOurs(groups, isOurs) {
   return found;
 }
 
+/**
+ * Puts `wanted` where Nod's group already is, or at the end. Other hooks never move, because
+ * Codex ties its trust to a hook's position.
+ */
+function placeGroup(groups, isOurs, wanted) {
+  const list = Array.isArray(groups) ? groups : [];
+  const ours = findOurs(list, isOurs);
+  if (ours.length === 1 && ours[0].group.hooks.length === 1) return list.map((g, i) => (i === ours[0].gi ? wanted : g));
+  return [...stripHandlers(list, isOurs).groups, wanted];
+}
+
+/** Takes Nod's hooks out of an event, and the event itself when nothing else is left in it. */
+function dropHooks(hooks, event, isOurs) {
+  const { groups, removed } = stripHandlers(hooks[event], isOurs);
+  if (!removed) return 0;
+  if (groups.length) hooks[event] = groups;
+  else delete hooks[event];
+  return removed;
+}
+
 function applyChange(file, exists, before, next) {
   if (same(before, next)) return { file, changed: false, backup: null };
   const bk = exists ? backup(file) : null;
@@ -161,20 +197,45 @@ function claudeHandler({ port, token, timeoutSec = 600 }) {
   };
 }
 
-function installClaude({ env = process.env, port, token, timeoutSec = 600 }) {
-  if (!port || !token) throw new Error('installClaude needs a port and a token');
+/** Nod's rule check in either agent's config: Claude Code's program and arguments, or Codex's command. */
+function isNodCheck(h) {
+  return isObj(h) && h.type === 'command' && CHECK_RE.test([h.command, ...(Array.isArray(h.args) ? h.args : [])].join(' '));
+}
+
+/**
+ * How Claude Code starts the rule check: a program and its arguments, with no shell between.
+ * @param {object} o
+ * @param {string} o.script       Absolute path to nod-rules.js
+ * @param {string} o.node         Absolute path to a Node-compatible runtime
+ * @param {boolean} [o.runAsNode] Set when `node` is the packaged Nod app (Electron) itself
+ */
+function claudeCheck({ script, node, runAsNode = false, platform = process.platform }) {
+  // "block": if the check can't run, the action doesn't either.
+  if (!runAsNode) return { command: node, args: [script, 'claude'], onFailure: 'block' };
+  // Nod's own runtime needs a variable set, which these programs do. Without "block", because
+  // removing the app would otherwise leave Claude Code unable to do anything.
+  if (platform === 'win32') {
+    // Claude Code puts quotes around arguments with spaces, so each path is an argument of its own.
+    const word = (file) => (/\s/.test(file) ? file : forCmd(file));
+    const args = ['/d', '/c', 'set', 'ELECTRON_RUN_AS_NODE=1&&', word(node), word(script), 'claude'];
+    return { command: comspec(), args };
+  }
+  return { command: '/usr/bin/env', args: ['ELECTRON_RUN_AS_NODE=1', node, script, 'claude'] };
+}
+
+function installClaude({ env = process.env, port, token, timeoutSec = 600, check }) {
+  if (!port || !token || !check) throw new Error('installClaude needs a port, a token and the rule check');
   const file = claudeSettingsPath(env);
   const { exists, data } = readJson(file);
   const next = structuredClone(data);
   next.hooks = isObj(next.hooks) ? next.hooks : {};
-  const wanted = { matcher: '*', hooks: [claudeHandler({ port, token, timeoutSec })] };
-  const ours = findOurs(next.hooks.PermissionRequest, isNodClaude);
-
-  if (ours.length === 1 && same(ours[0].group, wanted)) return { file, changed: false, backup: null };
-  const { groups } = stripHandlers(next.hooks.PermissionRequest, isNodClaude);
-  groups.push(wanted);
-  next.hooks.PermissionRequest = groups;
-  return applyChange(file, exists, data, next);
+  const card = { matcher: '*', hooks: [claudeHandler({ port, token, timeoutSec })] };
+  next.hooks.PermissionRequest = placeGroup(next.hooks.PermissionRequest, isNodClaude, card);
+  const rules = { matcher: '*', hooks: [{ type: 'command', ...check, timeout: 30 }] };
+  next.hooks.PreToolUse = placeGroup(next.hooks.PreToolUse, isNodCheck, rules);
+  const result = applyChange(file, exists, data, next);
+  if (result.changed) forgetCheck('claude', env);
+  return result;
 }
 
 function uninstallClaude({ env = process.env } = {}) {
@@ -182,15 +243,25 @@ function uninstallClaude({ env = process.env } = {}) {
   const { exists, data } = readJson(file);
   if (!exists || !isObj(data.hooks)) return { file, changed: false, backup: null };
   const next = structuredClone(data);
-  const { groups, removed } = stripHandlers(next.hooks.PermissionRequest, isNodClaude);
-  if (!removed) return { file, changed: false, backup: null };
-  if (groups.length) next.hooks.PermissionRequest = groups;
-  else delete next.hooks.PermissionRequest;
-  if (!Object.keys(next.hooks).length) delete next.hooks;
+  const removed = dropHooks(next.hooks, 'PermissionRequest', isNodClaude) + dropHooks(next.hooks, 'PreToolUse', isNodCheck);
+  if (removed && !Object.keys(next.hooks).length) delete next.hooks;
   return applyChange(file, exists, data, next);
 }
 
-/** 'on' (matches this Nod), 'outdated' (another port or token), or 'off'. */
+/** A hook that changed hasn't run yet. In Codex it also has to be trusted again. */
+function forgetCheck(agent, env) {
+  fs.rmSync(checkedPath(nodHome(env), agent), { force: true });
+}
+
+/** Whether what an installed rule check runs is still there. */
+function checkWorks(handler) {
+  const args = Array.isArray(handler.args) ? handler.args.map(String) : [];
+  const script = args.find((a) => /nod-rules\.js$/.test(a)) || scriptIn([handler.command, ...args].join(' '));
+  if (!script || ![script, fromCmd(script)].some((file) => fs.existsSync(file))) return false;
+  return !args.length || !path.isAbsolute(handler.command) || fs.existsSync(handler.command);
+}
+
+/** 'on' (matches this Nod), 'outdated' (another port or token, or no working rule check), or 'off'. */
 function statusClaude({ env = process.env, port, token, timeoutSec = 600 } = {}) {
   let data;
   try {
@@ -198,18 +269,30 @@ function statusClaude({ env = process.env, port, token, timeoutSec = 600 } = {})
   } catch {
     return 'off';
   }
-  const ours = findOurs(isObj(data.hooks) ? data.hooks.PermissionRequest : null, isNodClaude);
-  if (!ours.length) return 'off';
+  const hooks = isObj(data.hooks) ? data.hooks : {};
+  const cards = findOurs(hooks.PermissionRequest, isNodClaude);
+  const checks = findOurs(hooks.PreToolUse, isNodCheck);
+  if (!cards.length && !checks.length) return 'off';
   const wanted = claudeHandler({ port, token, timeoutSec });
-  return ours.some((o) => o.handler.url === wanted.url && same(o.handler.headers, wanted.headers)) ? 'on' : 'outdated';
+  const current = cards.some((o) => o.handler.url === wanted.url && same(o.handler.headers, wanted.headers));
+  return current && checks.some((o) => checkWorks(o.handler)) ? 'on' : 'outdated';
 }
 
 // ---------- Codex ----------
 
+/** How long Codex lets a Nod hook run. The rule check gets it too, to answer before it's over. */
+const CODEX_TIMEOUT_SEC = 600;
+
+const comspec = () => process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe';
+
+// A caret makes cmd.exe's own characters ordinary.
+const forCmd = (text) => String(text).replace(/[&()^<>|;,=]/g, '^$&');
+const fromCmd = (text) => String(text).replace(/\^(.)/g, '$1');
+
 /**
  * On Windows, the short 8.3 form of a path that contains spaces (C:\PROGRA~1\nodejs\node.exe).
- * A command with no quotes in it reaches cmd.exe intact however the agent passes it along.
- * Returns the path unchanged anywhere else, or if Windows has no short name for it.
+ * Every shell understands it without quotes. Returns the path unchanged anywhere else, or if
+ * Windows has no short name for it: drives other than C: often don't.
  */
 function windowsShortPath(p, platform = process.platform) {
   const full = String(p);
@@ -227,38 +310,47 @@ function windowsShortPath(p, platform = process.platform) {
   }
 }
 
-// Quote only when needed. Plain paths then survive however the agent hands the command
-// to the shell, including cmd.exe's own rules for quotes after /C. (`~` is fine unquoted, which
-// matters because every 8.3 short name has one.)
-function quoteFor(platform, s) {
+function quoted(s) {
   const text = String(s);
-  if (platform === 'win32') return /[\s"&()[\]{}^=;!'+,`%<>|]/.test(text) ? `"${text}"` : text;
   return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
+/** Paths that PowerShell and cmd.exe both take as they are. */
+const PLAIN = /^[\p{L}\p{N}\\/:._~+-]+$/u;
+
 /**
- * The command Codex runs for each approval. Codex runs hooks with cmd.exe on Windows and
- * the user's shell on macOS and Linux.
+ * The command for one of Codex's hooks. Codex runs hooks in the shell it uses for the session:
+ * PowerShell on Windows, or cmd.exe when it knows none, and the user's shell on macOS and Linux.
  * @param {object} o
- * @param {string} o.hookPath   Absolute path to bridge/nod-hook.js
- * @param {string} [o.node]     'node' to use PATH, or an absolute path to a Node-compatible runtime
+ * @param {string} o.script     Absolute path to nod-hook.js or nod-rules.js
+ * @param {string} [o.args]     What the script gets: the agent, and for the rule check its time limit
+ * @param {string} o.node       Absolute path to a Node-compatible runtime
  * @param {boolean} [o.runAsNode] Set when `node` is the packaged Nod app (Electron) itself
  */
-function codexCommand({ hookPath, node = 'node', runAsNode = false, platform = process.platform }) {
-  const exe = node === 'node' ? 'node' : quoteFor(platform, node);
-  const cmd = `${exe} ${quoteFor(platform, hookPath)} codex`;
-  if (!runAsNode) return cmd;
-  // No quotes on Windows, so the line survives being escaped on its way to cmd.exe.
-  // `1&&` with no space keeps the space out of the value.
-  return platform === 'win32' ? `set ELECTRON_RUN_AS_NODE=1&& ${cmd}` : `ELECTRON_RUN_AS_NODE=1 ${cmd}`;
+function codexCommand({ script, args = 'codex', node, runAsNode = false, platform = process.platform }) {
+  if (platform !== 'win32') return `${runAsNode ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}${quoted(node)} ${quoted(script)} ${args}`;
+  if (!runAsNode && [node, script].every((file) => PLAIN.test(file))) return `${node} ${script} ${args}`;
+  // PowerShell and cmd.exe write everything else differently, so it goes to a cmd.exe of its own,
+  // in one pair of quotes. There's no room for more quotes in there, so the script and the
+  // program are found by name: in Nod's folder, and on a PATH with only the program's folder.
+  // Never in the folder Codex works in, where a project could have put its own node.exe.
+  const { dirname, basename } = path.win32;
+  const steps = [
+    ...(runAsNode ? ['set ELECTRON_RUN_AS_NODE=1'] : []),
+    `set PATH=${forCmd(dirname(node))}`,
+    `cd /d ${forCmd(dirname(script))}`,
+    `${basename(node)} ${basename(script)} ${args}`,
+  ];
+  // `&&` right after a value keeps the space out of it.
+  return `${comspec()} /d /c "${steps.join('&& ')}"`;
 }
 
 function isNodCodex(h) {
   return isObj(h) && h.type === 'command' && typeof h.command === 'string' && CODEX_CMD_RE.test(h.command);
 }
 
-function codexHandler({ command, timeoutSec = 600 }) {
-  return { type: 'command', command, timeout: timeoutSec, statusMessage: STATUS_MESSAGE };
+function codexHandler({ command, timeoutSec = 600, statusMessage = STATUS_MESSAGE }) {
+  return { type: 'command', command, timeout: timeoutSec, statusMessage };
 }
 
 function codexWarnings(env) {
@@ -279,29 +371,18 @@ function codexWarnings(env) {
   return warnings;
 }
 
-function installCodex({ env = process.env, command, timeoutSec = 600 }) {
-  if (!command) throw new Error('installCodex needs the bridge command');
+function installCodex({ env = process.env, command, checkCommand }) {
+  if (!command || !checkCommand) throw new Error('installCodex needs the commands for both hooks');
   const file = codexHooksPath(env);
   const { exists, data } = readJson(file);
   const next = structuredClone(data);
   next.hooks = isObj(next.hooks) ? next.hooks : {};
-  const groups = Array.isArray(next.hooks.PermissionRequest) ? next.hooks.PermissionRequest : [];
-  const wanted = { matcher: '*', hooks: [codexHandler({ command, timeoutSec })] };
-  const ours = findOurs(groups, isNodCodex);
-  const ownGroup = ours.find((o) => o.group.hooks.length === 1);
-
-  let nextGroups;
-  if (ours.length === 1 && ownGroup) {
-    // Replace in place so no other hook moves.
-    nextGroups = groups.slice();
-    nextGroups[ownGroup.gi] = wanted;
-  } else {
-    // Append at the end, so other hooks keep their positions and their trust.
-    nextGroups = stripHandlers(groups, isNodCodex).groups;
-    nextGroups.push(wanted);
-  }
-  next.hooks.PermissionRequest = nextGroups;
+  const card = { matcher: '*', hooks: [codexHandler({ command, timeoutSec: CODEX_TIMEOUT_SEC })] };
+  next.hooks.PermissionRequest = placeGroup(next.hooks.PermissionRequest, isNodCodex, card);
+  const rules = { matcher: '*', hooks: [codexHandler({ command: checkCommand, timeoutSec: CODEX_TIMEOUT_SEC, statusMessage: CHECK_MESSAGE })] };
+  next.hooks.PreToolUse = placeGroup(next.hooks.PreToolUse, isNodCheck, rules);
   const result = applyChange(file, exists, data, next);
+  if (result.changed) forgetCheck('codex', env);
   return { ...result, warnings: codexWarnings(env), needsTrust: result.changed };
 }
 
@@ -310,10 +391,8 @@ function uninstallCodex({ env = process.env } = {}) {
   const { exists, data } = readJson(file);
   if (!exists || !isObj(data.hooks)) return { file, changed: false, backup: null };
   const next = structuredClone(data);
-  const { groups, removed } = stripHandlers(next.hooks.PermissionRequest, isNodCodex);
-  if (!removed) return { file, changed: false, backup: null };
-  if (groups.length) next.hooks.PermissionRequest = groups;
-  else delete next.hooks.PermissionRequest;
+  dropHooks(next.hooks, 'PermissionRequest', isNodCodex);
+  dropHooks(next.hooks, 'PreToolUse', isNodCheck);
   return applyChange(file, exists, data, next);
 }
 
@@ -330,8 +409,11 @@ function installedBridgePath(env = process.env) {
  * matters because Codex ties its trust to the exact command.
  */
 function installBridge({ source, env = process.env }) {
-  const target = installedBridgePath(env);
-  const text = fs.readFileSync(source);
+  return writeOwn(installedBridgePath(env), fs.readFileSync(source));
+}
+
+/** Writes one of Nod's own scripts in one step, and only when it changed. */
+function writeOwn(target, text) {
   let current = null;
   try {
     current = fs.readFileSync(target);
@@ -352,39 +434,62 @@ function installBridge({ source, env = process.env }) {
   return target;
 }
 
-/** Brings an installed copy up to date with `source`. Returns false when there's no copy. */
-function refreshBridge({ source, env = process.env }) {
-  if (!fs.existsSync(installedBridgePath(env))) return false;
-  installBridge({ source, env });
-  return true;
+/** Where the rule check lives: next to the bridge, as one file that needs nothing else. */
+function installedCheckPath(env = process.env) {
+  return path.join(nodHome(env), 'bridge', 'nod-rules.js');
 }
 
-/** The bridge script path inside a hook command, if there is one. */
-function bridgePathIn(command) {
-  const m = /"([^"]*nod-hook\.js)"|'([^']*nod-hook\.js)'|(\S*nod-hook\.js)/.exec(String(command));
-  return m ? m[1] || m[2] || m[3] : null;
+/** Writes the rule check into Nod's own folder and returns its path. */
+function installCheck({ env = process.env } = {}) {
+  // The rules are the ones next to the script, whatever NOD_HOME says where the agent runs.
+  const text = bundle('check', "load('check').main({ home: require('node:path').dirname(__dirname) });");
+  return writeOwn(installedCheckPath(env), Buffer.from(text));
+}
+
+/** When this agent last ran the rule check (a time in ms), or null if it never did. */
+function checkedAt(agent, env = process.env) {
+  try {
+    return fs.statSync(checkedPath(nodHome(env), agent)).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+/** Brings installed copies up to date. Returns false when there are none. */
+function refreshBridge({ source, env = process.env }) {
+  const bridge = fs.existsSync(installedBridgePath(env));
+  const check = fs.existsSync(installedCheckPath(env));
+  if (bridge) installBridge({ source, env });
+  if (check) installCheck({ env });
+  return bridge || check;
+}
+
+/** The path of Nod's script inside a hook command, if there is one. */
+function scriptIn(command) {
+  const m = /"([^"]*nod-(?:hook|rules)\.js)"|'([^']*nod-(?:hook|rules)\.js)'|(\S*nod-(?:hook|rules)\.js)/.exec(String(command));
+  if (!m) return null;
+  const folder = /\bcd \/d (.+?)&& /.exec(command);
+  return folder ? path.win32.join(fromCmd(folder[1]), m[3]) : m[1] || m[2] || m[3];
 }
 
 /**
- * 'on', 'outdated' or 'off'. With `command`, 'on' means exactly that command is installed.
- * Without it, 'on' means a Nod hook is installed and the bridge script it runs still exists.
+ * 'on', 'outdated' or 'off'. With the commands, 'on' means exactly those are installed.
+ * Without them, 'on' means both Nod hooks are installed and the scripts they run still exist.
  */
-function statusCodex({ env = process.env, command } = {}) {
+function statusCodex({ env = process.env, command, checkCommand } = {}) {
   let data;
   try {
     ({ data } = readJson(codexHooksPath(env)));
   } catch {
     return 'off';
   }
-  const ours = findOurs(isObj(data.hooks) ? data.hooks.PermissionRequest : null, isNodCodex);
-  if (!ours.length) return 'off';
-  if (command) return ours.some((o) => o.handler.command === command) ? 'on' : 'outdated';
-  return ours.some((o) => {
-    const target = bridgePathIn(o.handler.command);
-    return Boolean(target) && fs.existsSync(target);
-  })
-    ? 'on'
-    : 'outdated';
+  const hooks = isObj(data.hooks) ? data.hooks : {};
+  const cards = findOurs(hooks.PermissionRequest, isNodCodex);
+  const checks = findOurs(hooks.PreToolUse, isNodCheck);
+  if (!cards.length && !checks.length) return 'off';
+  const works = (found, wanted) =>
+    found.some(({ handler }) => (wanted ? handler.command === wanted : fs.existsSync(scriptIn(handler.command) || '')));
+  return works(cards, command) && works(checks, checkCommand) ? 'on' : 'outdated';
 }
 
 module.exports = {
@@ -395,8 +500,11 @@ module.exports = {
   codexHooksPath,
   codexConfigPath,
   onPath,
+  findNode,
   detect,
+  CODEX_TIMEOUT_SEC,
   claudeHandler,
+  claudeCheck,
   installClaude,
   uninstallClaude,
   statusClaude,
@@ -405,11 +513,15 @@ module.exports = {
   installCodex,
   uninstallCodex,
   statusCodex,
-  bridgePathIn,
+  scriptIn,
   windowsShortPath,
   installedBridgePath,
   installBridge,
+  installedCheckPath,
+  installCheck,
+  checkedAt,
   refreshBridge,
   isNodClaude,
   isNodCodex,
+  isNodCheck,
 };

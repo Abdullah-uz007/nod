@@ -23,6 +23,7 @@ const brand = require('../core/brand');
 const { loadConfig, saveConfig, configPath, POSITIONS, THEMES } = require('../core/config');
 const { NodServer } = require('../core/server');
 const { Controller, ARM_MS } = require('../core/controller');
+const { followAnswer } = require('../core/transcript');
 const { cardBounds, WINDOW_WIDTH } = require('../core/layout');
 const { keyLabel } = require('../core/keys');
 const { demoPayloads } = require('../core/demo');
@@ -391,7 +392,7 @@ function trayMenu() {
     },
     { label: 'Show a demo', enabled: !serverError && !config.ui.paused, click: () => showDemo() },
     { label: 'History & rules…', click: () => panel.open() },
-    ...(rules.error ? [{ label: "rules.json can't be read: rules are off", click: () => panel.open() }] : []),
+    ...(rules.error ? [{ label: "rules.json can't be read: asking about everything", click: () => panel.open() }] : []),
     { type: 'separator' },
     agentItem(
       'Claude Code',
@@ -557,13 +558,13 @@ async function start() {
   if (rules.error) log('rules', rules.error);
   rules.watch();
   history = new History({ file: historyPath(), enabled: config.history.enabled });
-  panel = new Panel({ rules, history, setHistoryEnabled, debug: DEBUG });
+  panel = new Panel({ rules, history, setHistoryEnabled, coverage: () => agents.coverage(config), debug: DEBUG });
   rules.on('change', () => {
     panel.refresh();
     tray?.refresh();
   });
 
-  controller = new Controller({ server, timeoutMs: config.hookTimeoutSec * 1000, rules });
+  controller = new Controller({ server, timeoutMs: config.hookTimeoutSec * 1000, rules, follow: followAnswer });
   controller.on('outcome', (outcome) => send('nod:outcome', outcome));
   controller.on('ruled', showRuleNote);
   controller.on('decided', (decision) => {
@@ -626,7 +627,7 @@ if (DEBUG) {
       return Boolean(item);
     },
     status: () => trayStatus(),
-    codexCommand: () => agents.bridgeCommand(),
+    connect: () => ({ claude: agents.installClaude(config), codex: agents.installCodex() }),
     openPanel: () => panel.open(),
     rules: () => rules.list(),
     addRule: (rule) => rules.add(rule),

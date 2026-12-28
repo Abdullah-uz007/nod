@@ -33,12 +33,41 @@ function send(port, { method = 'POST', path: p = '/v1/hooks/claude', body = {}, 
   return { done, req };
 }
 
+const temps = [];
+
+/** A new empty folder, which goes away when the test file is done. */
 function tempDir(prefix = 'nod-test-') {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
 }
+
+process.on('exit', () => {
+  for (const dir of temps) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      /* something still has it open */
+    }
+  }
+});
 
 function once(emitter, event) {
   return new Promise((resolve) => emitter.once(event, resolve));
 }
 
-module.exports = { send, tempDir, once };
+/**
+ * The ways Codex starts a hook command, as arguments for spawn: in the shell of the session,
+ * which is PowerShell on Windows, or in cmd.exe when it knows none. (In Codex's source:
+ * codex-rs/hooks/src/engine/command_runner.rs.)
+ */
+function codexShells(command) {
+  if (process.platform !== 'win32') return [['/bin/sh', ['-c', command], {}]];
+  const script = `${command}\nif ($?) { exit 0 }\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nexit 1`;
+  return [
+    ['powershell.exe', ['-NoProfile', '-Command', script], {}],
+    [process.env.ComSpec || 'cmd.exe', ['/C', `"${command}"`], { windowsVerbatimArguments: true }],
+  ];
+}
+
+module.exports = { send, tempDir, once, codexShells };

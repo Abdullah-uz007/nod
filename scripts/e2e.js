@@ -18,6 +18,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const electron = require('electron');
 const { demoPayloads } = require('../src/core/demo');
+const { codexShells } = require('../test/helpers');
 
 const ROOT = path.join(__dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -125,6 +126,22 @@ class Cdp {
 }
 
 const topCard = (selector = '') => `document.querySelector('.card:not(.done) ${selector}')`;
+
+/** Starts a hook the way its agent does: Claude Code runs the program itself, Codex goes through the shell. */
+function startHook({ command, args }, payload, env) {
+  const [file, argv, options] = args ? [command, args, {}] : codexShells(command)[0];
+  const hook = spawn(file, argv, { env: { ...process.env, ...env }, ...options });
+  let out = '';
+  hook.stdout.on('data', (d) => (out += d));
+  const done = new Promise((resolve, reject) => {
+    hook.on('error', reject);
+    hook.on('close', (code) => resolve({ code, answer: out.trim() ? JSON.parse(out).hookSpecificOutput : null }));
+  });
+  hook.stdin.end(JSON.stringify(payload));
+  return done;
+}
+
+const beforeAction = (payload, permission_mode) => ({ ...payload, hook_event_name: 'PreToolUse', permission_mode });
 
 /**
  * Stops the app and every helper process it started. On macOS and Linux, Electron's helpers
@@ -291,6 +308,19 @@ async function main() {
       await cdp.waitFor(`!document.querySelector('.card')`, 'the card to leave');
     });
 
+    await step("If you answer in Claude Code's own window, the card goes away too", async () => {
+      const transcript = path.join(agentHome, 'chat.jsonl');
+      const payload = { ...claudeShell('mkdir docs'), transcript_path: transcript };
+      const write = (entry) => fs.appendFileSync(transcript, `${JSON.stringify(entry)}\n`);
+      write({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: payload.tool_input }] } });
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: payload });
+      await cdp.waitFor(topCard('.btn-deny'), 'the card');
+      write({ type: 'call-started', toolUseId: 'toolu_1', name: 'Bash' });
+      assert.equal((await pending).body, '', 'no decision from Nod');
+      await cdp.waitFor(`document.querySelector('.outcome-text')?.textContent === 'Handled in Claude Code'`, 'the outcome');
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the card to leave');
+    });
+
     await step('Questions pass straight through to the agent', async () => {
       const res = await request(port, token, {
         route: '/v1/hooks/claude',
@@ -342,23 +372,30 @@ async function main() {
       await cdp.waitFor(`!document.querySelector('.card')`, 'the card to leave');
     });
 
+    const hooks = {};
+    await step('Connecting adds both hooks to each agent', async () => {
+      await main.eval('nodDebug.connect()');
+      const read = (...file) => JSON.parse(fs.readFileSync(path.join(agentHome, ...file), 'utf8')).hooks;
+      hooks.claude = read('claude', 'settings.json');
+      hooks.codex = read('codex', 'hooks.json');
+      hooks.claudeCheck = hooks.claude.PreToolUse[0].hooks[0];
+      hooks.codexAsk = hooks.codex.PermissionRequest[0].hooks[0];
+      hooks.codexCheck = hooks.codex.PreToolUse[0].hooks[0];
+      assert.equal(hooks.claude.PermissionRequest[0].hooks[0].url, `http://127.0.0.1:${port}/v1/hooks/claude`);
+      assert.match(hooks.codexAsk.command, /nod-hook\.js codex"?$/);
+      assert.match(hooks.codexCheck.command, /nod-rules\.js codex 600"?$/);
+      const labels = (await main.eval('nodDebug.menu()')).map((m) => m.label);
+      assert.ok(labels.includes('Claude Code: connected') && labels.includes('Codex: connected'), labels.join(', '));
+    });
+
     await step('The Codex hook command runs through the shell and gets an answer', async () => {
       await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
-      const command = await main.eval('nodDebug.codexCommand()');
-      assert.match(command, /nod-hook\.js codex$/);
-      if (process.platform === 'win32') assert.equal(/["']/.test(command), false, command);
-      // Run it the way Codex does, with this test's settings folder.
-      const [shell, args] =
-        process.platform === 'win32' ? [process.env.ComSpec || 'cmd.exe', ['/d', '/c', command]] : ['/bin/sh', ['-c', command]];
-      const hook = spawn(shell, args, { env: { ...process.env, NOD_HOME: home }, windowsVerbatimArguments: true });
-      let out = '';
-      hook.stdout.on('data', (d) => (out += d));
-      const exited = new Promise((resolve) => hook.on('close', resolve));
-      hook.stdin.end(JSON.stringify(demos['codex-push'].payload));
+      const hook = startHook(hooks.codexAsk, demos['codex-push'].payload, { NOD_HOME: home });
       await cdp.waitFor(topCard('.btn-deny'), 'the card from the hook command', 15000);
       await cdp.eval(`${topCard('.btn-deny')}.click()`);
-      assert.equal(await exited, 0);
-      assert.equal(JSON.parse(out).hookSpecificOutput.decision.behavior, 'deny');
+      const { code, answer } = await hook;
+      assert.equal(code, 0);
+      assert.equal(answer.decision.behavior, 'deny');
     });
 
     await step('A never-allow rule blocks a request without a card, and says so', async () => {
@@ -370,6 +407,48 @@ async function main() {
       assert.match(decision.message, /Releases go through CI/);
       await cdp.waitFor(`document.querySelector('.toast.blocked')?.textContent.includes('npm publish')`, 'the "Blocked by your rule" note');
       assert.equal(await cdp.eval(`Boolean(document.querySelector('.card'))`), false, 'no card for a blocked request');
+    });
+
+    await step('Never-allow rules also hold when the agent runs without asking', async () => {
+      await cdp.waitFor(`!document.querySelector('.toast')`, 'the last note to leave', 15000);
+      const [claude, codex] = await Promise.all([
+        startHook(hooks.claudeCheck, beforeAction(claudeShell('cd ui && npm publish'), 'bypassPermissions')),
+        startHook(hooks.codexCheck, beforeAction(codexShell('npm publish'), 'default')),
+      ]);
+      for (const { code, answer } of [claude, codex]) {
+        assert.equal(code, 0);
+        assert.equal(answer.permissionDecision, 'deny');
+        assert.match(answer.permissionDecisionReason, /Releases go through CI/);
+      }
+      await cdp.waitFor(`document.querySelector('.toast.blocked')?.textContent.includes('npm publish')`, 'the "Blocked by your rule" note');
+      const other = await startHook(hooks.claudeCheck, beforeAction(claudeShell('npm test'), 'auto'));
+      assert.deepEqual(other, { code: 0, answer: null }, 'everything else is up to the agent');
+    });
+
+    await step('An always-ask rule: Claude Code asks, and its card names the rule', async () => {
+      await main.eval("nodDebug.addRule({ action: 'ask', kind: 'shell', pattern: 'git push*', note: 'Check the branch' })");
+      const { answer } = await startHook(hooks.claudeCheck, beforeAction(claudeShell('git push origin main'), 'auto'));
+      assert.equal(answer.permissionDecision, 'ask');
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: claudeShell('git push origin main') });
+      const why = await cdp.waitFor(`${topCard('.rule-why')}?.textContent`, 'the rule on the card');
+      assert.match(why, /always ask about git push\*.*Check the branch/);
+      assert.equal(await cdp.eval(`Boolean(${topCard('.link-always')})`), false, 'no "Always allow" against your own rule');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      assert.equal(JSON.parse((await pending).body).hookSpecificOutput.decision.behavior, 'deny');
+    });
+
+    await step('An always-ask rule: Codex waits for your answer', async () => {
+      for (const [button, expected] of [['.btn-allow', null], ['.btn-deny', 'deny']]) {
+        await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+        const hook = startHook(hooks.codexCheck, beforeAction(codexShell('git push origin main'), 'default'));
+        await cdp.waitFor(topCard(button), 'the card', 15000);
+        assert.equal(await cdp.eval(`Boolean(${topCard('.link-defer')})`), false, 'Codex has no prompt of its own here');
+        await sleep(700);
+        await cdp.eval(`${topCard(button)}.click()`);
+        const { code, answer } = await hook;
+        assert.equal(code, 0);
+        assert.equal(answer ? answer.permissionDecision : null, expected);
+      }
     });
 
     await step('An allow rule answers simple commands, never chained ones', async () => {
@@ -408,10 +487,14 @@ async function main() {
       await panel.waitFor(`document.querySelectorAll('#history-list .row').length >= 8`, 'the history rows');
       await panel.waitFor(`document.querySelector('#chain')?.textContent.includes('passed')`, 'the tamper check');
       await panel.eval(`document.querySelector('#tab-rules').click()`);
-      await panel.waitFor(`document.querySelectorAll('#rule-list .rule').length === 3`, 'the three rules');
+      await panel.waitFor(`document.querySelectorAll('#rule-list .rule').length === 4`, 'the four rules');
+      assert.deepEqual(await panel.eval(`[...document.querySelectorAll('#rule-list .chip')].map((n) => n.textContent)`), ['Never allow', 'Always ask', 'Always allow', 'Always allow']);
+      assert.equal(await panel.eval(`document.querySelectorAll('#coverage .on').length`), 2, 'both agents run the check');
       await panel.eval(`(() => { document.querySelector('#pattern').value = 'terraform destroy*'; document.querySelector('#rule-form').requestSubmit(); })()`);
       await panel.waitFor(`[...document.querySelectorAll('#rule-list .pattern')].some((n) => n.textContent === 'terraform destroy*')`, 'the new rule in the list');
       assert.ok((await main.eval('nodDebug.rules().map((r) => r.pattern)')).includes('terraform destroy*'));
+      await panel.eval(`(() => { document.querySelector('[data-action="ask"]').click(); document.querySelector('#pattern').value = 'docker push*'; document.querySelector('#rule-form').requestSubmit(); })()`);
+      await panel.waitFor(`[...document.querySelectorAll('#rule-list .rule.ask .pattern')].some((n) => n.textContent === 'docker push*')`, 'the new always-ask rule');
     });
 
     await step('Requests without the token are refused', async () => {

@@ -38,10 +38,10 @@ I wanted the question to come to me instead. Nod is a small tray app: when an ag
 Then I added what I needed to actually trust it:
 
 - **Warnings in plain words** for risky actions like force pushes and recursive deletes, with a short delay before Allow works, so a stray click can't approve them.
-- **One set of rules for both agents.** Things I never want an agent to do, like publishing a package or touching `.env` files or `.ssh`, are blocked automatically in Claude Code and Codex alike. Simple commands I trust, like running the tests, skip the card.
+- **One set of rules for both agents, in every mode.** Things I never want an agent to do, like publishing a package or touching `.env` files or `.ssh`, are blocked in Claude Code and Codex alike, even when they run without asking. Things I always want to see, like a push, bring up the card. Simple commands I trust, like running the tests, skip it.
 - **A history of every answer**, kept on my computer with secrets masked and a tamper check, so I can always see what my agents asked and who said yes.
 
-If Nod isn't running, nothing changes: the agents ask in their own windows, as they always did. I built it with Claude Code's help, and it has been answering that agent's questions ever since.
+If Nod isn't running, the agents ask in their own windows, as they always did, and my never-allow rules still hold. I built it with Claude Code's help, and it has been answering that agent's questions ever since.
 
 ### Why it stays personal
 
@@ -51,10 +51,10 @@ Before polishing Nod for a public launch, I looked at what already exists. There
 
 - **Shows exactly what's being approved.** The full command with syntax colors, a diff for edits, a preview of new files, or the URL of a web request.
 - **Warns in plain words.** Force pushes, recursive deletes, scripts piped from the internet, admin rights, credential files, and changes outside the project are flagged, and Allow waits a moment longer.
-- **One set of rules for every agent.** Never-allow rules block things in Claude Code and Codex alike. Allow rules skip the card for simple commands, but never for anything Nod flags.
+- **One set of rules for every agent, in every mode.** Never-allow rules block an action and always-ask rules bring it to you, even in Claude Code's Auto mode and Codex's Full access. Allow rules skip the card for simple commands, but never for anything Nod flags.
 - **Keeps a history you can trust.** Every request and who answered it, on your computer, with secrets masked and each entry chained to the one before, so edits show. Export it as CSV or JSON.
 - **Stays out of the way.** The card never takes keyboard focus, so typing in your editor can't approve anything. Several requests queue up with a counter.
-- **Never breaks the agent.** If Nod is closed, paused or crashes, or nobody answers, the agent shows its own prompt as if Nod weren't installed. A failure never approves anything.
+- **Hands back when it can't answer.** If Nod is closed, paused or crashes, or nobody answers, the agent shows its own prompt as if Nod weren't installed. A failure never answers yes, and your never-allow rules hold either way.
 - **Stays local.** A loopback-only server with a secret token. No accounts, no telemetry, no network calls, and it works the same with any login, API keys included.
 - **Is small enough to read.** No framework, no build step, and no runtime dependencies besides Electron.
 
@@ -87,7 +87,7 @@ Before polishing Nod for a public launch, I looked at what already exists. There
   </tr>
   <tr>
     <td><img src="docs/images/history-dark.png" alt="The History & rules window: a list of requests from Claude Code and Codex, each with who answered it, such as Blocked by rule, Allowed by rule, Allowed by you or Denied, under a line saying the tamper check passed."></td>
-    <td><img src="docs/images/rules-dark.png" alt="The Rules tab: a form to add a Never allow or Always allow rule, and the list of rules, starting with never allow npm publish*."></td>
+    <td><img src="docs/images/rules-dark.png" alt="The Rules tab: a line saying your rules are checked before every action in Claude Code and Codex, a form to add a Never allow, Always ask or Always allow rule, and the list of rules, such as never allow npm publish* and always ask git push*."></td>
   </tr>
   <tr>
     <td align="center">Every answer, kept and tamper-checked</td>
@@ -129,13 +129,15 @@ To have Nod start with your computer instead of running it from a terminal, buil
 | | Claude Code | Codex |
 |---|---|---|
 | Connect | Tray → **Connect Claude Code**, or `npm run setup -- claude` | Tray → **Connect Codex**, or `npm run setup -- codex` |
-| What it changes | Adds an HTTP hook to `~/.claude/settings.json` | Adds a command hook to `~/.codex/hooks.json`, and keeps the script it runs in `~/.nod/bridge` |
-| Then | Restart Claude Code sessions that are already running | **Approve the hook once in Codex.** In the app: **Settings → Hooks** (or the **Review hooks** prompt). In the CLI: run `/hooks`. In the app, use **Approve for me** mode so Codex can ask (see the FAQ). |
+| What it changes | Adds two hooks to `~/.claude/settings.json` | Adds two hooks to `~/.codex/hooks.json` |
+| Then | Restart Claude Code sessions that are already running | **Approve both hooks once in Codex.** In the app: **Settings → Hooks** (or the **Review hooks** prompt). In the CLI: run `/hooks`. In the app, use **Approve for me** mode so Codex can ask (see the FAQ). |
 
-Setup only adds Nod's own entries, leaves everything else as it was, and backs each file up first. Run `npm run setup` to see what's connected, and `npm run setup -- all --remove` to take Nod out again (or untick the agent in the tray).
+One hook brings the agent's questions to the card. The other checks your rules before every action, with a small script that Nod keeps in `~/.nod/bridge`. **History & rules** shows whether each agent really runs it.
+
+Setup only adds Nod's own entries, leaves everything else as it was, and backs each file up first. Run `npm run setup` to see what's connected, and `npm run setup -- all --remove` to take Nod out again (or untick the agent in the tray). Do that before you delete `~/.nod` or uninstall Node: Claude Code blocks every action while the script it should run is missing.
 
 <details>
-<summary><b>Set it up by hand</b></summary>
+<summary><b>See exactly what it adds</b></summary>
 
 <br>
 
@@ -156,12 +158,26 @@ Claude Code, in `~/.claude/settings.json`. The token is in `~/.nod/config.json`:
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/node",
+            "args": ["/Users/you/.nod/bridge/nod-rules.js", "claude"],
+            "onFailure": "block",
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }
 ```
 
-Codex, in `~/.codex/hooks.json`. Use full paths without spaces (on Windows, `dir /x` shows the short form of a path):
+Codex, in `~/.codex/hooks.json`. On Windows, Nod uses the short form of paths with spaces, such as `C:\PROGRA~1\nodejs\node.exe`:
 
 ```json
 {
@@ -169,12 +185,20 @@ Codex, in `~/.codex/hooks.json`. Use full paths without spaces (on Windows, `dir
     "PermissionRequest": [
       {
         "matcher": "*",
-        "hooks": [{ "type": "command", "command": "/usr/local/bin/node /path/to/nod/bridge/nod-hook.js codex", "timeout": 600 }]
+        "hooks": [{ "type": "command", "command": "/usr/local/bin/node /Users/you/.nod/bridge/nod-hook.js codex", "timeout": 600 }]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "/usr/local/bin/node /Users/you/.nod/bridge/nod-rules.js codex 600", "timeout": 600 }]
       }
     ]
   }
 }
 ```
+
+Each hook also has a `statusMessage`, the text the agent shows while it waits. Setup writes both scripts into `~/.nod/bridge` and fills in the paths.
 
 </details>
 
@@ -186,30 +210,57 @@ Codex, in `~/.codex/hooks.json`. Use full paths without spaces (on Windows, `dir
 | Deny | Click **Deny**, or press `Ctrl+Alt+N` (`⌥⌘N` on macOS). The agent is told you said no, and tries another way. |
 | Always allow | Saves a rule so the agent won't ask again: on a Claude Code card, the rule Claude Code suggested (such as `Bash(npm install:*)`); on a Codex card, a Nod rule for that command. |
 | Answer in the agent | Click **Answer in Claude Code** or **Answer in Codex**. The agent's own prompt takes over. |
-| Take a break | Tray → **Pause**. Agents ask you directly until you resume. |
+| Take a break | Tray → **Pause**. Agents ask you directly until you resume. Your never-allow rules still hold. |
 | Review answers and set rules | Tray → **History & rules…** |
 
-When the card has focus, `Y` and `N` work too. The shortcuts are only active while a card is waiting. If you don't answer within 10 minutes, the agent takes the question back and asks you itself.
+When the card has focus, `Y` and `N` work too. The shortcuts are only active while a card is waiting. If you don't answer within 10 minutes, the agent takes the question back and asks you itself. The one exception is an action that Codex is holding because of an always-ask rule: without your yes, it doesn't run.
 
 ## Rules
 
-Rules answer for you before a card appears, in every agent. Add them in **History & rules**, from any past request in the history, or by hand in `~/.nod/rules.json`.
+One set of rules covers every agent. Add them in **History & rules**, from any past request in the history, or by hand in `~/.nod/rules.json`.
 
 | Rule | What it does |
 |---|---|
 | Never allow `npm publish*` | Blocks publishing from any agent. The agent is told why, with your note. |
-| Never allow `.env*` (file changes) | No agent edits an `.env` file, in any folder. |
+| Never allow `.env*` (file changes) | No agent edits an `.env` file, in any folder, with its own tools or with a command like `cp`. |
 | Never allow `*.ssh*` (anything) | Blocks commands and file reads that touch `.ssh`. |
+| Always ask about `git push*` | Every push comes to you, even when the agent runs without asking. |
 | Always allow `npm test*` in one project | Runs the tests there without asking. |
 | Always allow `*.stripe.com` (websites) | Lets agents read Stripe's docs without asking. |
 
-What rules can never do:
+**Never allow** wins over **always ask**, which wins over **always allow**.
 
-- **Override a never-allow rule.** Never-allow always wins, and it checks each part of a chained command, so `cd x && npm publish` is caught too.
-- **Allow anything Nod flags.** Force pushes, recursive deletes, scripts from the internet and the rest of the risk list always come to you.
-- **Allow chained, piped or redirected commands.** `npm test && curl … | sh` shows a card, even with an `npm test*` rule.
+<p align="center">
+  <img src="docs/images/codex-always-ask-dark.png" width="420" alt="A card for git push --force from Codex. Under the red warning it says: Your rule: always ask about git push*. I want to see every push. At the bottom: Codex is waiting. No answer means no.">
+</p>
+
+### Never allow and always ask
+
+These hold in every mode, including the ones where the agent runs without asking: Claude Code's Auto and Bypass permissions modes, and Codex's Full access. They also cover what subagents do. A small script checks them before every action, which adds about a tenth of a second (in Codex on Windows about a third, because it starts PowerShell for every hook).
+
+- **They look inside commands.** `cd x && npm publish`, `bash -c "npm publish"` and `npx npm publish` are all caught. A command Nod can't read to the end comes to you.
+- **They hold without Nod.** While Nod is closed or paused, never-allow rules still block. For always-ask rules, Claude Code asks in its own window, but Codex can't ask there, so it doesn't run the action.
+- **They protect themselves.** With at least one of these rules, Nod also asks before an agent changes the files that could switch them off: Nod's own folder, and the settings files of Claude Code and Codex.
+
+### Always allow
+
+These skip the card, and stay narrow on purpose. They never cover:
+
+- **Anything Nod flags.** Force pushes, recursive deletes, scripts from the internet and the rest of the risk list still come to you.
+- **Chained, piped or redirected commands.** `npm test && curl … | sh` shows a card, even with an `npm test*` rule.
 
 When a rule answers, a short note says so, so nothing happens out of sight. On a Codex card, **Always allow** saves a rule like these for that command. Claude Code cards keep Claude Code's own "always allow".
+
+### What rules can't see
+
+Rules judge what an agent says it's about to do. They're a guard, not a sandbox, and these get past them:
+
+- **What a script or program does once it runs.** `npm run deploy` is checked as `npm run deploy`, not as whatever that script starts.
+- **What a search turns up.** Searching a whole folder can show lines from a file you never let agents read.
+- **A few things the agents don't report.** In Claude Code, files you mention with `@` and commands a skill runs while it loads. In Codex, its hosted web search and text typed into a program that's already running.
+- **A check that can't start.** Then Claude Code blocks the action, but Codex lets it run. (If Node isn't on your computer, Nod runs the check with its own runtime, and then Claude Code lets the action run too.)
+
+`claude -p` has nobody to ask, so there an always-ask rule means no.
 
 ## History
 
@@ -233,14 +284,17 @@ After you change `port` or `hookTimeoutSec`, reconnect your agents (`npm run set
 
 ```mermaid
 flowchart LR
-  CC[Claude Code] -- "HTTP hook" --> S
-  CX[Codex] -- "command hook" --> B[nod-hook.js] --> S
+  A[Claude Code or Codex] -- "before every action" --> R["nod-rules.js<br/>checks your rules"]
+  A -- "when it would ask you" --> S
+  R -. "blocked, or waiting for you" .-> S
   subgraph Nod
     S["Local server<br/>127.0.0.1 only"] <--> C[The card]
   end
 ```
 
 Both agents have a `PermissionRequest` hook that runs right before they would ask you something. Nod's hook sends the request to a small server inside the app, which keeps the connection open while the card is up. **Your answer becomes the hook's response.** If anything goes wrong (Nod is closed, paused, crashes, or you don't answer), the agent shows its own prompt as if Nod weren't there.
+
+They also have a `PreToolUse` hook that runs before every action, asked about or not. That's where your never-allow and always-ask rules are checked, by a script that doesn't need Nod to be running. It never says yes: it blocks, asks, or stays out of the way.
 
 The full system design, failure modes, and security model are in [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -249,11 +303,11 @@ The full system design, failure modes, and security model are in [docs/DESIGN.md
 Anything that answers permission prompts for an AI agent is a security boundary, so Nod is built like one:
 
 - The server listens on `127.0.0.1` only and requires a random 256-bit token. It rejects anything that looks like it came from a web page.
-- HTTP can only *ask*. Decisions come only from your click or your shortcut.
+- HTTP can only *ask*. Decisions come only from your click, your shortcut, or a rule you wrote.
 - The card is a sandboxed page with a strict Content Security Policy, and agent text is always shown as text, never as HTML.
 - Buttons wake up a moment after the card appears, so a click meant for the window underneath can't land on **Allow**.
-- Nod never approves Codex's hook for you. You trust it yourself, once, in Codex.
-- Rules are narrow on purpose: never-allow wins, and allow rules can't cover flagged, chained or partly matching requests. Every rule decision is shown and recorded.
+- Nod never approves Codex's hooks for you. You trust them yourself, once, in Codex.
+- Rules lean towards no: never-allow and always-ask rules match broadly and hold in every mode, and allow rules can't cover flagged, chained or partly matching requests. While Nod runs, every rule decision is shown and recorded.
 - The history masks secrets before writing, and chains its entries so tampering shows.
 
 Found a vulnerability? Please report it privately, as described in [SECURITY.md](SECURITY.md).
@@ -269,7 +323,7 @@ No. Nod needs an agent with a permission hook it can answer, and chat apps don't
 <details>
 <summary><b>What happens if Nod isn't running?</b></summary>
 <br>
-Nothing changes: the hook fails quietly and the agent asks you in its own window, as it always did.
+The agent asks you in its own window, as it always did. Your never-allow and always-ask rules are still checked, but Codex can't ask about an always-ask rule on its own, so it doesn't run that action. What happens while Nod is closed isn't in the history.
 </details>
 
 <details>
@@ -281,19 +335,25 @@ Only through a rule you wrote, and even then never for anything Nod flags as ris
 <details>
 <summary><b>Codex never shows a card. Why?</b></summary>
 <br>
-Nod answers the questions Codex would ask you, so Codex has to be in a mode where it asks. In the Codex app, pick <b>Approve for me</b> in the chat's permissions: Nod's card comes before ChatGPT's automatic review. <b>Full access</b> never asks, and <b>Ask for approval</b> blocks commands that need more access instead of asking about them. Also check that Nod's hook is trusted in <b>Settings → Hooks</b> and isn't marked <i>Hook changed since last trusted</i>.
+Nod answers the questions Codex would ask you, so Codex has to be in a mode where it asks. In the Codex app, pick <b>Approve for me</b> in the chat's permissions: Nod's card comes before ChatGPT's automatic review. <b>Full access</b> never asks, and <b>Ask for approval</b> blocks commands that need more access instead of asking about them. Also check that both of Nod's hooks are trusted in <b>Settings → Hooks</b> and aren't marked <i>Hook changed since last trusted</i>.
+</details>
+
+<details>
+<summary><b>I let my agent run without asking. Is Nod still any use?</b></summary>
+<br>
+Yes, that's what never-allow and always-ask rules are for. Let the agent work on its own in Claude Code's Auto mode or Codex's Full access, and add rules for the few things that shouldn't just happen, such as pushing, publishing or touching <code>.env</code> files.
 </details>
 
 <details>
 <summary><b>I use Claude Code in Claude Desktop or VS Code. Does it still work?</b></summary>
 <br>
-Yes. There, Claude Code shows its own prompt at the same time as Nod's card. Answer either one; the first answer wins and the other goes away.
+Yes. Claude Code shows its own prompt at the same time as Nod's card, there and in the terminal. Answer either one; the first answer wins and the other goes away.
 </details>
 
 <details>
 <summary><b>Why does Codex ask me to review a hook?</b></summary>
 <br>
-Codex runs a new hook only after you approve it, which keeps other programs from quietly adding one. Nod leaves that decision to you. Approve it once in <b>Settings → Hooks</b> in the app, or with <code>/hooks</code> in the CLI.
+Codex runs a new hook only after you approve it, which keeps other programs from quietly adding one. Nod leaves that decision to you. Approve both of Nod's hooks once in <b>Settings → Hooks</b> in the app, or with <code>/hooks</code> in the CLI.
 </details>
 
 <details>
@@ -305,7 +365,7 @@ Nod follows your system's reduce-motion setting. On Windows, turn on <b>Settings
 <details>
 <summary><b>Does Nod see my code?</b></summary>
 <br>
-It sees only what the agent puts in the permission request, such as the command or the edit, and only on your machine. Nothing is sent anywhere.
+It sees only what the agent reports about an action, such as the command or the edit, and only on your machine. While a Claude Code card is up, it also follows the end of that chat's transcript file, to notice when you answer in Claude Code instead. It keeps nothing from it. Nothing is sent anywhere.
 </details>
 
 ## Develop
@@ -324,7 +384,7 @@ Set `NOD_DEBUG=1` for logs and DevTools. Point `NOD_HOME`, `CLAUDE_CONFIG_DIR`, 
 
 ```
 bridge/          nod-hook.js: forwards Codex's hook to Nod, and fails open
-src/core/        server, card model, risk check, rules, history, setup (plain Node, no Electron)
+src/core/        server, card model, risk check, rules and the check that applies them, history, setup (plain Node, no Electron)
 src/main/        Electron main process: window, tray, shortcuts
 src/renderer/    the card and the History & rules window: plain HTML, CSS, and JavaScript
 scripts/         setup and demo CLIs, tests, screenshots, icons

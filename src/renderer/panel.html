@@ -16,7 +16,7 @@
         <span class="mark" id="mark" aria-hidden="true"></span>
         <div>
           <h1>History &amp; rules</h1>
-          <p class="sub">Everything your agents asked, who answered, and the rules that answer for you.</p>
+          <p class="sub">Everything your agents asked, who answered, and your rules for them.</p>
         </div>
       </div>
       <nav class="tabs" role="tablist" aria-label="Sections">
@@ -54,12 +54,15 @@
 
       <section id="rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
         <p class="intro">
-          Rules answer for you before a card appears, for every agent. <strong>Never-allow rules always win.</strong> Allow
-          rules never cover anything Nod flags as risky, or commands that are chained, piped or redirected.
+          <strong>Never allow</strong> blocks an action and <strong>always ask</strong> brings it to you, also when the agent
+          runs without asking. <strong>Always allow</strong> skips the card, but not for anything Nod flags as risky, or
+          commands that are chained, piped or redirected.
         </p>
+        <ul id="coverage" class="coverage" aria-label="Where never-allow and always-ask rules hold"></ul>
         <form id="rule-form" class="rule-form" novalidate>
           <div class="seg action" role="group" aria-label="Action">
             <button type="button" data-action="deny" aria-pressed="true">Never allow</button>
+            <button type="button" data-action="ask" aria-pressed="false">Always ask</button>
             <button type="button" data-action="allow" aria-pressed="false">Always allow</button>
           </div>
           <label>
@@ -92,7 +95,7 @@
           <datalist id="projects"></datalist>
           <label class="wide">
             <span>Note</span>
-            <input id="note" autocomplete="off" maxlength="200" placeholder="Why. The agent sees this when a rule blocks it." />
+            <input id="note" autocomplete="off" maxlength="200" placeholder="Why" />
           </label>
           <p id="pattern-help" class="help"></p>
           <button type="submit" class="btn primary">Add rule</button>
@@ -103,7 +106,7 @@
         <div id="rules-empty" class="empty" hidden></div>
         <p class="foot">
           <button type="button" id="reveal-rules" class="linkish">Show rules.json</button>
-          <span>Rules work while Nod is running.</span>
+          <span>Never-allow and always-ask rules also hold while Nod is paused or closed.</span>
         </p>
       </section>
     </main>

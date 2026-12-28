@@ -21,6 +21,11 @@ function configPath(env = process.env) {
   return path.join(nodHome(env), 'config.json');
 }
 
+/** Touched when an agent runs the rule check, so Nod can show whether it really does. */
+function checkedPath(home, agent) {
+  return path.join(home, 'bridge', `checked-${agent}`);
+}
+
 function defaultPosition(platform = process.platform) {
   return platform === 'darwin' ? 'top-right' : 'bottom-right';
 }
@@ -114,6 +119,7 @@ module.exports = {
   THEMES,
   nodHome,
   configPath,
+  checkedPath,
   defaults,
   defaultPosition,
   loadConfig,

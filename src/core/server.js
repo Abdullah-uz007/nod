@@ -1,7 +1,8 @@
 'use strict';
 
-// Nod's local server. Agents POST a PermissionRequest payload and the request stays open
-// until you decide. The response body is the hook's answer, so there's no other protocol.
+// Nod's local server. Agents POST a hook's payload and the request stays open until you
+// decide. The response body is the hook's answer, so there's no other protocol. Most of them
+// are PermissionRequest hooks; the rule check (check.js) reports PreToolUse ones.
 //
 //   POST /v1/hooks/claude   Claude Code (native HTTP hook)
 //   POST /v1/hooks/codex    Codex (through bridge/nod-hook.js)
@@ -170,12 +171,15 @@ class NodServer extends EventEmitter {
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return this._reject(res, 400, 'Body must be a JSON object');
       }
-      this._hold(agent, payload, res);
+      // The rule check says how long it can wait: it has to answer before its hook's time limit.
+      const wait = Number(url.searchParams.get('wait'));
+      this._hold(agent, payload, res, wait >= 1 && wait <= 86400 ? wait * 1000 : null);
     });
   }
 
-  _hold(agent, payload, res) {
-    if (this.paused) {
+  _hold(agent, payload, res, waitMs) {
+    // Pausing hides the cards. Your rules still hold, so what the rule check reports gets through.
+    if (this.paused && payload.hook_event_name !== 'PreToolUse') {
       res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': 0 });
       return res.end();
     }
@@ -194,10 +198,10 @@ class NodServer extends EventEmitter {
 
     entry.timer = setTimeout(() => {
       if (this.respond(id, null)) this.emit('cancel', { id, reason: 'expired', heldMs: Date.now() - entry.receivedAt });
-    }, this.maxHoldMs);
+    }, waitMs || this.maxHoldMs);
     entry.timer.unref?.();
 
-    this.emit('request', { id, agent, payload, receivedAt: entry.receivedAt });
+    this.emit('request', { id, agent, payload, receivedAt: entry.receivedAt, waitMs, paused: this.paused });
   }
 }
 

@@ -5,13 +5,22 @@
 
 const { EventEmitter } = require('node:events');
 const { normalize } = require('./normalize');
-const { buildResponse, ACTIONS } = require('./decisions');
+const { buildResponse, buildCheck, ACTIONS, DENY_MESSAGE } = require('./decisions');
 const { denyMessage } = require('./rules');
 
 /** How long Allow stays disabled after a card appears, so a stray click or keypress can't approve it. */
 const ARM_MS = Object.freeze({ normal: 600, danger: 1200 });
 
+/** How long a yes to a held action also covers Codex's own question about it. */
+const YES_MS = 120000;
+
 const OUTCOME_FOR = Object.freeze({ allow: 'allowed', always: 'always', deny: 'denied', defer: 'deferred' });
+
+/** Identifies one action. Codex adds a reason, and the wish to leave its sandbox, only when it asks itself. */
+function actionKey(agent, payload) {
+  const { description, justification, sandbox_permissions: _sandbox, ...input } = payload.tool_input || {};
+  return JSON.stringify([agent, payload.session_id, payload.turn_id, payload.cwd, payload.tool_name, input]);
+}
 
 class Controller extends EventEmitter {
   /**
@@ -21,15 +30,19 @@ class Controller extends EventEmitter {
    * @param {{normal:number, danger:number}} [o.armMs]
    * @param {() => number} [o.now]
    * @param {{evaluate: Function, suggest?: Function, add?: Function}} [o.rules]  The user's rules (a RuleStore).
+   * @param {(payload: object, onAnswered: () => void) => () => void} [o.follow]  Notices an answer
+   *   given in Claude Code itself (see transcript.js).
    */
-  constructor({ server, timeoutMs = 600000, armMs = ARM_MS, now = () => Date.now(), rules = null }) {
+  constructor({ server, timeoutMs = 600000, armMs = ARM_MS, now = () => Date.now(), rules = null, follow = null }) {
     super();
     this.server = server;
     this.rules = rules;
+    this.follow = follow;
     this.timeoutMs = timeoutMs;
     this.armMs = armMs;
     this.now = now;
     this.queue = [];
+    this.yeses = new Map();
     this.onRequest = (request) => this.add(request);
     this.onCancel = (cancel) => this.cancel(cancel);
     server.on('request', this.onRequest);
@@ -54,10 +67,10 @@ class Controller extends EventEmitter {
     return this.queue.map((entry) => ({ ...entry.card, id: entry.id }));
   }
 
-  add({ id, agent, payload, receivedAt }) {
+  add({ id, agent, payload, receivedAt, waitMs = null, paused = false }) {
     let card = null;
     try {
-      card = normalize(agent, payload, { now: receivedAt, timeoutMs: this.timeoutMs });
+      card = normalize(agent, payload, { now: receivedAt, timeoutMs: waitMs || this.timeoutMs });
     } catch {
       card = null;
     }
@@ -67,6 +80,11 @@ class Controller extends EventEmitter {
       return null;
     }
     const verdict = this.check(card);
+    if (payload.hook_event_name === 'PreToolUse') return this.addCheck({ id, agent, payload, card, verdict, receivedAt, paused });
+    if (verdict.action !== 'deny' && this.useYes(actionKey(agent, payload))) {
+      this.server.respond(id, buildResponse(agent, 'allow'));
+      return null;
+    }
     if (verdict.action === 'deny' || verdict.action === 'allow') {
       // A rule you wrote answers for you. It's still shown briefly, and kept in the history.
       const body =
@@ -77,11 +95,58 @@ class Controller extends EventEmitter {
       if (delivered) this.emit('ruled', { card: { ...card, id }, action: verdict.action, rule: verdict.rule });
       return null;
     }
-    this.offerRule(card);
-    const entry = { id, agent, card, receivedAt, shownAt: null };
+    return this.enqueue({ id, agent, payload, card, receivedAt, rule: verdict.rule });
+  }
+
+  /**
+   * The rule check (check.js) reports here before an action runs, in every mode. It has already
+   * decided, so Nod only notes a block, or shows the card for an action Codex is holding.
+   */
+  addCheck({ id, agent, payload, card, verdict, receivedAt, paused }) {
+    if (verdict.action === 'ask' && verdict.rule && agent === 'codex' && !paused) {
+      return this.enqueue({ id, agent, payload, card, receivedAt, rule: verdict.rule, held: actionKey(agent, payload) });
+    }
+    if (verdict.action !== 'deny') {
+      this.server.respond(id, null);
+      return null;
+    }
+    this.server.respond(id, buildCheck('deny', denyMessage(verdict.rule)));
+    this.emit('decided', { card, outcome: 'rule-denied', by: 'rule', rule: verdict.rule, waitedMs: 0 });
+    if (!paused) this.emit('ruled', { card: { ...card, id }, action: 'deny', rule: verdict.rule });
+    return null;
+  }
+
+  /**
+   * Puts a card on screen. `rule` is the always-ask rule behind it, if there is one. `held` is
+   * set for an action the agent is holding: it runs or it doesn't, there's no prompt to fall
+   * back on.
+   */
+  enqueue({ id, agent, payload, card, receivedAt, rule, held = null }) {
+    if (rule) {
+      card.rule = { pattern: rule.pattern, note: rule.note || '', builtIn: Boolean(rule.builtIn) };
+      card.alwaysAllow = null;
+    } else {
+      this.offerRule(card);
+    }
+    card.held = Boolean(held);
+    const entry = { id, agent, card, receivedAt, rule, held, shownAt: null, unfollow: null };
     this.queue.push(entry);
+    // Codex waits for the card. Claude Code also asks in its own window, so you can answer there.
+    if (agent === 'claude' && this.follow) entry.unfollow = this.follow(payload, () => this.answeredThere(id));
     this.emit('change');
     return entry;
+  }
+
+  /** Codex can ask about an action you just allowed on a rule's card. That yes counts, once. */
+  useYes(key) {
+    const until = this.yeses.get(key);
+    this.yeses.delete(key);
+    return until !== undefined && this.now() < until;
+  }
+
+  keepYes(key) {
+    for (const [other, until] of this.yeses) if (this.now() >= until) this.yeses.delete(other);
+    this.yeses.set(key, this.now() + YES_MS);
   }
 
   /** What the user's rules say about a request. Any trouble means "ask", never an answer. */
@@ -111,19 +176,28 @@ class Controller extends EventEmitter {
     card.private.rule = rule;
   }
 
-  /** The agent hung up (you answered there, pressed Esc, or it gave up waiting). */
+  /** You answered in Claude Code's own window. It has stopped listening, but doesn't hang up. */
+  answeredThere(id) {
+    this.server.respond(id, null);
+    this.cancel({ id, reason: 'answered' });
+  }
+
+  /** The agent moved on (you answered there, pressed Esc, or it gave up waiting). */
   cancel({ id, reason }) {
     const index = this.queue.findIndex((entry) => entry.id === id);
     if (index === -1) return;
     const [entry] = this.queue.splice(index, 1);
+    entry.unfollow?.();
+    const outcome = reason === 'expired' ? 'expired' : 'elsewhere';
     this.emit('decided', {
       card: entry.card,
-      outcome: reason === 'expired' ? 'expired' : 'elsewhere',
-      by: reason === 'expired' ? 'timeout' : 'agent',
-      rule: null,
+      // Out of time, the agent asks you itself. An action it was holding just doesn't run.
+      outcome: outcome === 'expired' && entry.held ? 'denied' : outcome,
+      by: outcome === 'expired' ? 'timeout' : 'agent',
+      rule: entry.rule,
       waitedMs: this.now() - entry.receivedAt,
     });
-    if (index === 0) this.emit('outcome', { id, outcome: reason === 'expired' ? 'expired' : 'elsewhere' });
+    if (index === 0) this.emit('outcome', { id, outcome, ...(entry.held && { held: true }) });
     this.emit('change');
   }
 
@@ -147,6 +221,7 @@ class Controller extends EventEmitter {
     if (!entry || entry.id !== id) return { ok: false, reason: 'not-current' };
     if (!ACTIONS.includes(action)) return { ok: false, reason: 'unknown-action' };
     if (action === 'always' && !entry.card.alwaysAllow) return { ok: false, reason: 'no-always' };
+    if (action === 'defer' && entry.held) return { ok: false, reason: 'no-defer' };
     if (action === 'allow' || action === 'always') {
       if (!entry.shownAt || this.now() - entry.shownAt < this.armFor(entry)) return { ok: false, reason: 'arming' };
     }
@@ -157,23 +232,32 @@ class Controller extends EventEmitter {
         /* the rule couldn't be saved; the answer still goes through */
       }
     }
-    const body = buildResponse(entry.agent, action, { suggestion: entry.card.private?.suggestion || null });
+    const body = entry.held
+      ? buildCheck(action, action === 'deny' ? DENY_MESSAGE : undefined)
+      : buildResponse(entry.agent, action, { suggestion: entry.card.private?.suggestion || null });
     const delivered = this.server.respond(id, body);
     this.queue.shift();
+    entry.unfollow?.();
+    if (delivered && entry.held && action === 'allow') this.keepYes(entry.held);
     const outcome = delivered ? OUTCOME_FOR[action] : 'elsewhere';
-    this.emit('decided', { card: entry.card, outcome, by: 'you', rule: null, waitedMs: this.now() - entry.receivedAt });
+    this.emit('decided', { card: entry.card, outcome, by: 'you', rule: entry.rule, waitedMs: this.now() - entry.receivedAt });
     this.emit('outcome', { id, outcome });
     this.emit('change');
     return { ok: true, outcome };
   }
 
-  /** Hands every waiting request back to its agent's own prompt (used by Pause). */
+  /**
+   * Hands every waiting request back to its agent's own prompt (used by Pause). An action the
+   * agent is holding has no prompt, so without your answer it doesn't run.
+   */
   releaseAll() {
     const entries = this.queue.splice(0);
     entries.forEach((entry, i) => {
+      const outcome = entry.held ? 'denied' : 'deferred';
+      entry.unfollow?.();
       this.server.respond(entry.id, null);
-      this.emit('decided', { card: entry.card, outcome: 'deferred', by: 'pause', rule: null, waitedMs: this.now() - entry.receivedAt });
-      if (i === 0) this.emit('outcome', { id: entry.id, outcome: 'deferred' });
+      this.emit('decided', { card: entry.card, outcome, by: 'pause', rule: entry.rule, waitedMs: this.now() - entry.receivedAt });
+      if (i === 0) this.emit('outcome', { id: entry.id, outcome, ...(entry.held && { held: true }) });
     });
     if (entries.length) this.emit('change');
     return entries.length;

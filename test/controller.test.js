@@ -105,6 +105,33 @@ test('a request the agent already dropped reports "elsewhere"', () => {
   assert.deepEqual(controller.decide('a', 'deny'), { ok: true, outcome: 'elsewhere' });
 });
 
+test("an answer in Claude Code's own window closes the card, whatever its place", () => {
+  const server = new FakeServer();
+  const followed = [];
+  const follow = (payload, onAnswered) => {
+    const entry = { payload, onAnswered, stopped: false };
+    followed.push(entry);
+    return () => (entry.stopped = true);
+  };
+  const controller = new Controller({ server, follow });
+  const decided = [];
+  controller.on('decided', ({ outcome, by }) => decided.push([outcome, by]));
+  const ask = (id, name) => server.emit('request', { id, agent: demos[name].agent, payload: demos[name].payload, receivedAt: Date.now() });
+  ask('a', 'claude-bash');
+  ask('b', 'codex-push');
+  ask('c', 'claude-edit');
+  assert.deepEqual(followed.map((f) => f.payload), [demos['claude-bash'].payload, demos['claude-edit'].payload], 'Codex waits for the card');
+  followed[1].onAnswered();
+  assert.deepEqual(controller.cards().map((c) => c.id), ['a', 'b']);
+  assert.equal(server.sent.get('c'), null, 'no decision: it was made elsewhere');
+  assert.equal(controller.decide('a', 'deny').ok, true);
+  assert.deepEqual(decided, [['elsewhere', 'agent'], ['denied', 'you']]);
+  assert.ok(followed.every((f) => f.stopped), 'nobody keeps reading');
+  ask('d', 'claude-bash');
+  controller.releaseAll();
+  assert.ok(followed.at(-1).stopped);
+});
+
 test('hang-ups remove cards; only the top one gets an outcome', () => {
   const { controller, server, events, ask } = setup();
   ask('a', 'claude-bash');
@@ -228,4 +255,117 @@ test('every outcome is reported for the history, with who answered', () => {
     decided.map((d) => `${d.card.detail.text}:${d.outcome}:${d.by}`),
     ['npm run two:elsewhere:agent', 'npm run one:expired:timeout', 'npm run three:deferred:pause'],
   );
+});
+
+// ---------- the rule check before every action ----------
+
+/** What check.js reports: the same action before it runs, as its PreToolUse hook. */
+function setupChecks(list) {
+  const all = setupWithRules(list);
+  const send = (id, event, command, { agent = 'codex', extra = {}, more = {} } = {}) =>
+    all.server.emit('request', {
+      id,
+      agent,
+      payload: { hook_event_name: event, session_id: 's1', turn_id: 't1', tool_name: 'Bash', tool_input: { command, ...extra }, cwd: '/home/dev/acme' },
+      receivedAt: 1_000_000,
+      ...more,
+    });
+  const outcomes = [];
+  all.controller.on('outcome', (o) => outcomes.push(o));
+  return {
+    ...all,
+    outcomes,
+    check: (id, command, o) => send(id, 'PreToolUse', command, o),
+    ask: (id, command, o) => send(id, 'PermissionRequest', command, o),
+    answer: (id, action) => {
+      all.controller.markShown(id);
+      all.tick(2000);
+      return all.controller.decide(id, action);
+    },
+  };
+}
+
+const PUSH = { action: 'ask', kind: 'shell', pattern: 'git push*', note: 'I want to see every push' };
+
+test('a blocked action is noted, without a card, and quietly while paused', () => {
+  const { server, controller, decided, ruled, check } = setupChecks([{ action: 'deny', kind: 'shell', pattern: 'npm publish*' }]);
+  check('a', 'npm publish', { agent: 'claude' });
+  assert.equal(server.sent.get('a').hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal(server.sent.get('a').hookSpecificOutput.hookEventName, 'PreToolUse');
+  assert.deepEqual([decided[0].outcome, decided[0].by, ruled.length, controller.size], ['rule-denied', 'rule', 1, 0]);
+  check('b', 'npm publish', { more: { paused: true } });
+  assert.deepEqual([decided.length, ruled.length], [2, 1]);
+});
+
+test('the check alone never brings up a card, or says yes', () => {
+  const { server, controller, decided, check } = setupChecks([PUSH, { action: 'allow', kind: 'shell', pattern: 'npm test*' }]);
+  check('a', 'npm test');
+  check('b', 'ls -la');
+  check('c', 'git push', { agent: 'claude' });
+  check('d', 'git push', { more: { paused: true } });
+  for (const id of ['a', 'b', 'c', 'd']) assert.equal(server.sent.get(id), null, id);
+  assert.deepEqual([controller.size, decided.length], [0, 0]);
+});
+
+test("an always-ask rule holds Codex's action until you answer", () => {
+  const { server, controller, decided, check, answer } = setupChecks([PUSH]);
+  check('a', 'git push', { more: { waitMs: 595000 } });
+  const [card] = controller.cards();
+  assert.deepEqual(card.rule, { pattern: 'git push*', note: 'I want to see every push', builtIn: false });
+  assert.deepEqual([card.held, card.alwaysAllow, card.timeoutMs], [true, null, 595000]);
+  assert.deepEqual(answer('a', 'defer'), { ok: false, reason: 'no-defer' });
+  assert.deepEqual(answer('a', 'always'), { ok: false, reason: 'no-always' });
+  assert.equal(answer('a', 'allow').ok, true);
+  assert.equal(server.sent.get('a').hookSpecificOutput.permissionDecision, 'allow');
+
+  check('b', 'git push');
+  assert.equal(answer('b', 'deny').ok, true);
+  const no = server.sent.get('b').hookSpecificOutput;
+  assert.equal(no.permissionDecision, 'deny');
+  assert.match(no.permissionDecisionReason, /denied/);
+  assert.deepEqual(decided.map((d) => [d.outcome, d.by, d.rule.pattern]), [['allowed', 'you', 'git push*'], ['denied', 'you', 'git push*']]);
+});
+
+test("Codex's own question right after your yes gets the same yes, once", () => {
+  const { server, controller, decided, check, ask, answer, tick } = setupChecks([PUSH]);
+  const outside = { extra: { description: 'Push the branch', sandbox_permissions: 'require_escalated' } };
+  check('a', 'git push');
+  answer('a', 'allow');
+  ask('b', 'git push', outside);
+  assert.equal(server.sent.get('b').hookSpecificOutput.decision.behavior, 'allow');
+  assert.equal(decided.length, 1, 'one question, one entry in the history');
+
+  ask('c', 'git push', outside);
+  assert.equal(controller.top().id, 'c', 'the yes is used up');
+  answer('c', 'deny');
+
+  check('d', 'git push');
+  answer('d', 'allow');
+  ask('e', 'git push --force', outside);
+  assert.equal(controller.top().id, 'e', 'another command');
+  answer('e', 'deny');
+  tick(121000);
+  ask('f', 'git push', outside);
+  assert.equal(controller.top().id, 'f', 'two minutes later');
+});
+
+test('a held action has no prompt to fall back on: pausing or no answer in time means no', () => {
+  const { server, controller, decided, outcomes, check } = setupChecks([PUSH]);
+  check('a', 'git push');
+  controller.releaseAll();
+  assert.equal(server.sent.get('a'), null, 'the check turns this into a no');
+  check('b', 'git push');
+  server.emit('cancel', { id: 'b', reason: 'expired' });
+  assert.deepEqual(decided.map((d) => `${d.outcome} ${d.by}`), ['denied pause', 'denied timeout']);
+  assert.deepEqual(outcomes, [{ id: 'a', outcome: 'denied', held: true }, { id: 'b', outcome: 'expired', held: true }]);
+});
+
+test('a card from an always-ask rule names the rule and has no "Always allow"', () => {
+  const { server, controller } = setupChecks([PUSH]);
+  const suggestion = { type: 'addRules', behavior: 'allow', rules: [{ toolName: 'Bash', ruleContent: 'git push:*' }], destination: 'session' };
+  const payload = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'git push' }, cwd: '/a', permission_suggestions: [suggestion] };
+  server.emit('request', { id: 'a', agent: 'claude', payload, receivedAt: 1 });
+  const [card] = controller.cards();
+  assert.deepEqual([card.rule.pattern, card.alwaysAllow, card.held], ['git push*', null, false]);
+  assert.equal(controller.decide('a', 'defer').ok, true, 'Claude Code can still ask in its own window');
 });

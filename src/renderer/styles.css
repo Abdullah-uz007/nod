@@ -684,6 +684,34 @@ body.from-top .card.entering {
   opacity: 0.85;
 }
 
+.rule-why {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: 11px;
+  background: var(--chip);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+}
+
+.rule-why .icon {
+  margin-top: 1px;
+  color: var(--text-2);
+}
+
+.rule-why code {
+  font: 11.5px/17px var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.rule-why .rule-note {
+  color: var(--text-2);
+}
+
 /* ---------- actions ---------- */
 
 .actions {
@@ -819,6 +847,12 @@ button {
   transition:
     background-color 140ms ease,
     color 140ms ease;
+}
+
+.link-note {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .link:hover {

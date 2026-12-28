@@ -1,20 +1,24 @@
 'use strict';
 
-// One set of rules for every agent, checked before a card is shown:
-//   deny  ("never allow"): Nod answers no at once, with the rule's note as the reason.
+// One set of rules for every agent:
+//   deny  ("never allow"): the answer is no, with the rule's note as the reason.
+//   ask   ("always ask me"): a card, even when the agent wouldn't have asked.
 //   allow ("allow without asking"): only for simple, fully visible requests that Nod's risk
 //         check doesn't flag.
-// docs/DESIGN.md ("Rules and history") spells out the guarantees; test/rules.test.js checks
-// each of them.
+// Never-allow and always-ask rules are checked before every action, in every mode (see
+// check.js). docs/DESIGN.md ("Rules and history") spells out the guarantees;
+// test/rules.test.js checks each of them.
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { nodHome, writeJsonAtomic } = require('./config');
 const { str, normPath, looksWindows, isInside, baseName } = require('./paths');
+const { readCommand } = require('./shell');
 
-const ACTIONS = Object.freeze(['allow', 'deny']);
+const ACTIONS = Object.freeze(['allow', 'ask', 'deny']);
 const AGENTS = Object.freeze(['any', 'claude', 'codex']);
 const KINDS = Object.freeze(['shell', 'edit', 'read', 'web', 'mcp', 'any']);
 const SOURCES = Object.freeze(['card', 'history', 'panel', 'file']);
@@ -36,6 +40,12 @@ const RUNNERS = new Set([
   'nohup', 'time', 'watch', 'ssh', 'docker', 'podman', 'kubectl', 'osascript', 'wscript', 'cscript',
   'mshta', 'rundll32', 'regsvr32', 'invoke-expression', 'iex', 'start-process', 'start',
 ]);
+
+// Steps that only prepare a command. A suggested rule names the part that matters.
+const PREPARING = new Set(['cd', 'pushd', 'echo', 'printf', 'export', 'set', 'source', 'sleep', 'mkdir', 'test', 'true', 'ls', 'pwd']);
+
+/** Rules that stop or ask match as broadly as they can; allow rules match narrowly. */
+const isBroad = (rule) => rule.action !== 'allow';
 
 function rulesPath(env = process.env) {
   return path.join(nodHome(env), 'rules.json');
@@ -93,21 +103,23 @@ function compile(pattern, mode, ignoreCase) {
 }
 
 const ABSOLUTE = /^(?:[a-zA-Z]:\/|\/)/;
+const HOME = os.homedir().replace(/\\/g, '/');
+const withHome = (p) => p.replace(/^~(?=\/|$)/, () => HOME);
 
 /**
  * A path relative to the project (forward slashes) when it's inside it, and in full.
  * Agents send both absolute paths and paths relative to the project.
  */
 function pathForms(p, cwd) {
-  const raw = normPath(p);
+  const raw = withHome(normPath(p));
   if (!raw) return { rel: null, abs: null };
   const base = normPath(cwd);
   if (ABSOLUTE.test(raw)) {
     const inside = Boolean(base) && isInside(raw, base) && raw.length > base.length;
     return { abs: raw, rel: inside ? raw.slice(base.length).replace(/^\/+/, '') : null };
   }
-  const rel = raw.replace(/^\.\//, '');
-  return { rel, abs: base ? `${base}/${rel}` : null };
+  const abs = base ? normPath(`${base}/${raw}`) : null;
+  return { rel: abs && /^\.\.(?:\/|$)/.test(raw) ? null : raw, abs };
 }
 
 const formsOf = (p, cwd) => {
@@ -124,6 +136,39 @@ function pathMatches(pattern, p, cwd, ignoreCase) {
   return !pattern.includes('/') && re.test(baseName(forms[0]));
 }
 
+const folderPattern = (pattern) => withHome(pattern.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, ''));
+
+/**
+ * The same for rules that stop or ask, which cover more: everything inside a folder the pattern
+ * names, and files a command only names with a wildcard, like "rm .env*".
+ */
+function pathReached(pattern, p, cwd) {
+  const wanted = folderPattern(pattern);
+  const forms = formsOf(p, cwd);
+  if (!wanted || !forms.length) return false;
+  const re = compile(wanted, 'path', true);
+  const inFolder = (form) => {
+    const parts = form.split('/');
+    return parts.some((_, i) => re.test(parts.slice(0, i + 1).join('/')));
+  };
+  if (forms.some(inFolder)) return true;
+  const anywhere = !wanted.includes('/');
+  if (anywhere && forms[0].split('/').some((part) => re.test(part))) return true;
+  const last = baseName(forms[0]);
+  if (!/[*?]/.test(last) || /^[*?]/.test(last)) return false;
+  return anywhere ? compile(last, 'path', true).test(wanted) : forms.some((f) => compile(f, 'path', true).test(wanted));
+}
+
+/** Deleting or moving a folder does the same to what's in it: "rm -rf config" for config/.env. */
+function folderRemoved(pattern, p, cwd) {
+  const wanted = folderPattern(pattern).toLowerCase();
+  const named = wanted.replace(/[*?].*$/s, '');
+  const folder = named.slice(0, named.lastIndexOf('/') + 1);
+  if (!folder) return false;
+  const places = [folder, ...(ABSOLUTE.test(folder) || !cwd ? [] : [`${normPath(cwd)}/${folder}`.toLowerCase()])];
+  return formsOf(p, cwd).some((f) => places.some((place) => place.startsWith(`${f.toLowerCase()}/`)));
+}
+
 // ---------- matching ----------
 
 /** The rule kind a card falls under: new files count as edits. */
@@ -132,34 +177,25 @@ function ruleKindOf(card) {
   return KINDS.includes(card.kind) && card.kind !== 'any' ? card.kind : null;
 }
 
-function matchKind(kind, rule, card, subject) {
-  const deny = rule.action === 'deny';
-  switch (kind) {
+const pathsOf = (subject) => (Array.isArray(subject.paths) ? subject.paths.filter(Boolean) : []);
+
+/** Allow rules: the whole request has to match, and nothing in it may be hidden. */
+function allowMatches(rule, card, subject) {
+  if (rule.kind !== ruleKindOf(card)) return false;
+  switch (rule.kind) {
     case 'shell': {
       const full = normCommand(subject.command);
-      if (!full) return false;
-      if (deny) {
-        const re = compile(rule.pattern, 'text', true);
-        return re.test(full) || commandParts(full).some((part) => re.test(part));
-      }
-      if (!isSimpleCommand(full)) return false;
-      return compile(rule.pattern, 'text', false).test(full);
+      return Boolean(full) && isSimpleCommand(full) && compile(rule.pattern, 'text', false).test(full);
     }
     case 'edit':
     case 'read': {
-      const paths = Array.isArray(subject.paths) ? subject.paths.filter(Boolean) : [];
-      if (!paths.length) return false;
-      // Rules of kind "any" use plain wildcards, where * also crosses folders. Windows paths
-      // ignore case, like Windows itself.
-      const test =
-        rule.kind === 'any'
-          ? (p) => formsOf(p, card.cwd).some((f) => compile(rule.pattern, 'text', true).test(f))
-          : (p) => pathMatches(rule.pattern, p, card.cwd, deny || looksWindows(str(p)) || looksWindows(str(card.cwd)));
-      // Never-allow if any file matches; allow only if every file does.
-      return deny ? paths.some(test) : paths.every(test);
+      const paths = pathsOf(subject);
+      // Windows paths ignore case, like Windows itself.
+      const ignoreCase = (p) => looksWindows(str(p)) || looksWindows(str(card.cwd));
+      return paths.length > 0 && paths.every((p) => pathMatches(rule.pattern, p, card.cwd, ignoreCase(p)));
     }
     case 'web':
-      return Boolean(subject.host) && compile(rule.pattern.toLowerCase(), 'text', true).test(subject.host.toLowerCase());
+      return Boolean(subject.host) && compile(rule.pattern, 'text', true).test(subject.host);
     case 'mcp':
       return Boolean(subject.mcp) && compile(rule.pattern, 'text', true).test(subject.mcp);
     default:
@@ -167,12 +203,72 @@ function matchKind(kind, rule, card, subject) {
   }
 }
 
+const reached = new WeakMap();
+
+/** Everything a request touches, also through a shell command or a tool. Worked out once. */
+function reachOf(card, subject) {
+  const known = reached.get(subject);
+  if (known) return known;
+  const full = normCommand(subject.command);
+  const windows = card.cwd ? looksWindows(card.cwd) : process.platform === 'win32';
+  let seen = { commands: [], changes: [], removes: [], reads: [], hosts: [], complete: !full };
+  try {
+    if (full) seen = readCommand(subject.command, { shell: subject.shell || '', home: HOME, windows });
+  } catch {
+    /* it counts as a command Nod couldn't read to the end */
+  }
+  const more = subject.more || { texts: [], changes: [], reads: [] };
+  const kind = ruleKindOf(card);
+  const hosts = [subject.host, ...seen.hosts].filter(Boolean);
+  const reach = {
+    // A command that couldn't be read to the end is also split the simple way.
+    commands: full ? [full, ...seen.commands, ...(seen.complete ? [] : commandParts(full))] : [],
+    edit: [...(kind === 'edit' ? pathsOf(subject) : []), ...seen.changes, ...more.changes],
+    read: [...(kind === 'read' ? pathsOf(subject) : []), ...seen.reads, ...more.reads],
+    removed: seen.removes,
+    hosts: [...hosts, ...hosts.map((h) => h.replace(/:\d+$/, ''))],
+    texts: more.texts,
+    complete: seen.complete,
+  };
+  reached.set(subject, reach);
+  return reach;
+}
+
+/** Never-allow and always-ask rules: any part of the request is enough. */
+function broadMatches(rule, card, subject, kind = rule.kind) {
+  const reach = reachOf(card, subject);
+  const text = (values, pattern = rule.pattern) => {
+    const re = compile(pattern, 'text', true);
+    return values.some((v) => re.test(v));
+  };
+  switch (kind) {
+    case 'shell':
+      // "npm publish" also covers "npm publish --access public".
+      return text(reach.commands) || (!rule.pattern.endsWith('*') && text(reach.commands, `${rule.pattern} *`));
+    case 'edit':
+      return (
+        reach.edit.some((p) => pathReached(rule.pattern, p, card.cwd)) ||
+        reach.removed.some((p) => folderRemoved(rule.pattern, p, card.cwd))
+      );
+    case 'read':
+      return reach.read.some((p) => pathReached(rule.pattern, p, card.cwd));
+    case 'web':
+      return text(reach.hosts);
+    case 'mcp':
+      return Boolean(subject.mcp) && text([subject.mcp]);
+    case 'any': {
+      if (['shell', 'edit', 'read', 'web', 'mcp'].some((k) => broadMatches(rule, card, subject, k))) return true;
+      // Here * also crosses folders.
+      return text(reach.texts) || text([...reach.edit, ...reach.read].flatMap((p) => formsOf(p, card.cwd)));
+    }
+    default:
+      return false;
+  }
+}
+
 function matchesRule(rule, card, subject) {
   try {
-    if (rule.kind === 'any') {
-      return ['shell', 'edit', 'read', 'web', 'mcp'].some((kind) => matchKind(kind, rule, card, subject));
-    }
-    return rule.kind === ruleKindOf(card) && matchKind(rule.kind, rule, card, subject);
+    return isBroad(rule) ? broadMatches(rule, card, subject) : allowMatches(rule, card, subject);
   } catch {
     return false;
   }
@@ -183,22 +279,60 @@ function inProject(rule, card) {
   return Boolean(card.cwd) && isInside(card.cwd, rule.project);
 }
 
+const UNREADABLE = Object.freeze({
+  id: 'nod',
+  action: 'ask',
+  agent: 'any',
+  kind: 'shell',
+  pattern: '*',
+  project: null,
+  note: "Nod can't read this command to the end, so it can't tell whether your rules cover it",
+  builtIn: true,
+});
+
+/** What the store answers with while rules.json is broken: it can't know what you never allow. */
+const BROKEN_FILE = Object.freeze({
+  ...UNREADABLE,
+  kind: 'any',
+  note: "Nod can't read rules.json, so it asks about everything until the file is fixed",
+});
+
 /**
- * Decides whether a request can skip the card.
+ * Decides whether a request can skip the card. "ask" with a rule means the user always wants to
+ * see it; "ask" without one means no rule applies.
  * @returns {{action: 'deny'|'allow'|'ask', rule: object|null}}
  */
 function evaluate(rules, card) {
   if (!card || !Array.isArray(rules) || !rules.length) return { action: 'ask', rule: null };
   const subject = (card.private && card.private.subject) || {};
   const relevant = rules.filter((r) => (r.agent === 'any' || r.agent === card.agent) && inProject(r, card));
-  // 1. Never-allow rules win.
-  const deny = relevant.find((r) => r.action === 'deny' && matchesRule(r, card, subject));
+  const first = (action) => relevant.find((r) => r.action === action && matchesRule(r, card, subject));
+  // 1. Never-allow rules win, then always-ask rules.
+  const deny = first('deny');
   if (deny) return { action: 'deny', rule: deny };
+  const ask = first('ask');
+  if (ask) return { action: 'ask', rule: ask };
+  // A command Nod can't read to the end could hide exactly what a rule is about.
+  if (relevant.some(isBroad) && !reachOf(card, subject).complete) return { action: 'ask', rule: UNREADABLE };
   // 2. Rules never override a risk warning.
   if (!card.risk || card.risk.level !== 'none') return { action: 'ask', rule: null };
-  // 3. Allow rules, for simple and fully visible requests only (enforced in matchKind).
-  const allow = relevant.find((r) => r.action === 'allow' && matchesRule(r, card, subject));
+  // 3. Allow rules, for simple and fully visible requests only.
+  const allow = first('allow');
   return allow ? { action: 'allow', rule: allow } : { action: 'ask', rule: null };
+}
+
+/**
+ * Rules that stop or ask would mean little if an agent could quietly edit them, or unplug Nod.
+ * So with at least one of them, changing the files that switch them off always asks too.
+ */
+function protectedRules(rules, home = nodHome()) {
+  if (!rules.some(isBroad)) return rules;
+  const own = [`${normPath(home)}/**`, '**/.claude/settings*.json', '**/.codex/hooks.json', '**/.codex/config.toml'];
+  const note = 'Nod asks before a change that could switch your rules off';
+  return [
+    ...rules,
+    ...own.map((pattern) => ({ id: 'nod', action: 'ask', agent: 'any', kind: 'edit', pattern, project: null, note, builtIn: true })),
+  ];
 }
 
 // ---------- validation ----------
@@ -207,7 +341,7 @@ function evaluate(rules, card) {
 function validateRule(raw, { now = Date.now() } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'A rule must be an object' };
   const action = str(raw.action).toLowerCase();
-  if (!ACTIONS.includes(action)) return { error: 'Choose "allow" or "deny"' };
+  if (!ACTIONS.includes(action)) return { error: 'Choose "allow", "ask" or "deny"' };
   const agent = raw.agent == null || raw.agent === '' ? 'any' : str(raw.agent).toLowerCase();
   if (!AGENTS.includes(agent)) return { error: 'The agent must be "any", "claude" or "codex"' };
   let kind = str(raw.kind).toLowerCase();
@@ -237,6 +371,12 @@ function validateRule(raw, { now = Date.now() } = {}) {
 
 // ---------- suggestions ----------
 
+/** The first step of a chained command that does more than prepare: the publish in "cd ui && npm publish". */
+function mainPart(command) {
+  const parts = commandParts(command);
+  return parts.find((part) => !PREPARING.has(part.split(' ')[0].toLowerCase())) || parts[0] || command;
+}
+
 /** The part of a command a rule should name: "npm install", or the whole command for runners. */
 function commandPrefix(command) {
   const cmd = normCommand(command);
@@ -252,7 +392,7 @@ function commandPrefix(command) {
  * A rule that would cover this request, for "Always allow" on a card or the history's quick
  * actions. Returns null when no safe rule fits (for example a chained command or a risky one).
  * @param {object} target  A card, or {agent, cwd, kind, risk, private: {subject}}
- * @param {'allow'|'deny'} action
+ * @param {'allow'|'ask'|'deny'} action
  */
 function suggestRule(target, action) {
   const subject = (target.private && target.private.subject) || {};
@@ -264,7 +404,7 @@ function suggestRule(target, action) {
       const cmd = normCommand(subject.command);
       if (!cmd) return null;
       if (action === 'allow' && !isSimpleCommand(cmd)) return null;
-      const prefix = commandPrefix(action === 'deny' ? commandParts(cmd)[0] || cmd : cmd);
+      const prefix = commandPrefix(action === 'allow' ? cmd : mainPart(cmd));
       if (!prefix || /[*?]/.test(prefix.text)) return null;
       return { ...base, pattern: prefix.exact ? prefix.text : `${prefix.text}*` };
     }
@@ -288,7 +428,7 @@ function suggestRule(target, action) {
 
 /** How a rule reads in plain words, for hints and the window. */
 function describeRule(rule) {
-  const verb = rule.action === 'deny' ? 'Never allow' : 'Always allow';
+  const verb = { deny: 'Never allow', ask: 'Always ask about', allow: 'Always allow' }[rule.action];
   const what = {
     shell: 'commands',
     edit: 'changes to',
@@ -300,10 +440,22 @@ function describeRule(rule) {
   return `${verb} ${what} ${rule.pattern}`;
 }
 
+const why = (rule) => (rule.note ? ` (${rule.note})` : '');
+
 /** The reason an agent sees when a never-allow rule blocks it. */
 function denyMessage(rule) {
-  const why = rule.note ? ` (${rule.note})` : '';
-  return `Blocked by the user's Nod rule "${rule.pattern}"${why}. The user never allows this, so don't retry it. Find another way, or ask the user.`;
+  return `Blocked by the user's Nod rule "${rule.pattern}"${why(rule)}. The user never allows this, so don't retry it or get the same result another way. If the task needs it, stop and ask the user.`;
+}
+
+/** The reason you see in the agent's own prompt when an always-ask rule brings it up. */
+function askMessage(rule) {
+  return rule.builtIn ? `${rule.note}.` : `Your Nod rule "${rule.pattern}"${why(rule)} always asks you first.`;
+}
+
+/** The reason Codex sees when an always-ask rule applied and no answer came. */
+function unansweredMessage(rule) {
+  const asked = rule.builtIn ? `${rule.note}. Nobody answered` : `The user's Nod rule "${rule.pattern}"${why(rule)} always asks them first, and nobody answered`;
+  return `Blocked: ${asked[0].toLowerCase()}${asked.slice(1)}. Nod may be closed or paused. Don't retry it or get the same result another way. Tell the user to open Nod, then ask you to try again.`;
 }
 
 // ---------- storage ----------
@@ -361,7 +513,8 @@ class RuleStore extends EventEmitter {
   }
 
   evaluate(card) {
-    return evaluate(this.rules, card);
+    if (this.error) return { action: 'ask', rule: BROKEN_FILE };
+    return evaluate(protectedRules(this.rules, path.dirname(this.file)), card);
   }
 
   suggest(target, action) {
@@ -437,10 +590,14 @@ module.exports = {
   RuleStore,
   rulesPath,
   evaluate,
+  protectedRules,
+  isBroad,
   validateRule,
   suggestRule,
   describeRule,
   denyMessage,
+  askMessage,
+  unansweredMessage,
   isSimpleCommand,
   commandParts,
   commandPrefix,

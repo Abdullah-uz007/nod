@@ -98,7 +98,7 @@ function makeEntry({ card, outcome, by, rule = null, waitedMs = 0, now }) {
     reasons: ((card.risk && card.risk.reasons) || []).map((r) => str(r.text || r)).slice(0, 5),
     outcome: OUTCOMES.includes(outcome) ? outcome : 'elsewhere',
     by: BY.includes(by) ? by : 'you',
-    rule: rule ? { id: rule.id, action: rule.action, pattern: rule.pattern } : null,
+    rule: rule ? { id: rule.id, action: rule.action, pattern: rule.pattern, ...(rule.builtIn && { note: rule.note }) } : null,
     waitedMs: Math.max(0, Math.round(Number(waitedMs) || 0)),
   };
 }

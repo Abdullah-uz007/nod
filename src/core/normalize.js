@@ -186,10 +186,21 @@ function genericCard(toolName, input) {
   };
 }
 
+function pageCard(url, note) {
+  let host = '';
+  try {
+    host = new URL(str(url)).host;
+  } catch {
+    host = '';
+  }
+  return { kind: 'web', title: 'Open a web page', detail: { type: 'url', url: clip(url, 2000), host, note: oneLine(note, 300) || null } };
+}
+
 function claudeCard(tool, input, cwd) {
   switch (tool) {
     case 'Bash':
     case 'Monitor':
+      if (!input.command && isObj(input.ws)) return { ...pageCard(input.ws.url, input.description), title: 'Watch a web address' };
       return {
         kind: 'shell',
         title: 'Run a command',
@@ -253,19 +264,8 @@ function claudeCard(tool, input, cwd) {
         title: 'Search in files',
         detail: { type: 'text', text: clip(input.path ? `${input.pattern}  in  ${input.path}` : input.pattern, LIMITS.text) },
       };
-    case 'WebFetch': {
-      let host = '';
-      try {
-        host = new URL(str(input.url)).host;
-      } catch {
-        host = '';
-      }
-      return {
-        kind: 'web',
-        title: 'Open a web page',
-        detail: { type: 'url', url: clip(input.url, 2000), host, note: oneLine(input.prompt, 300) || null },
-      };
-    }
+    case 'WebFetch':
+      return pageCard(input.url, input.prompt);
     case 'WebSearch':
       return { kind: 'web', title: 'Search the web', detail: { type: 'text', text: clip(input.query, LIMITS.text) } };
     case 'Task':
@@ -311,17 +311,42 @@ function codexCard(tool, input, cwd) {
   return genericCard(tool, input);
 }
 
+// MCP tools, and tools Nod has no card for, name files in inputs such as `path` or
+// `source_file`, and say in their own name whether they change them.
+const FILE_INPUT = /^(?:\w+_)?(?:files?|paths?|filename|filepath|source|destination|src|dest|uri)$/i;
+const CHANGING_TOOL = /write|edit|create|delete|remove|move|rename|update|append|patch|save|put|upload|copy|replace|insert/i;
+
+function toolInputs(tool, input) {
+  const texts = [];
+  const files = [];
+  const visit = (value, key, depth) => {
+    if (texts.length >= 200 || depth > 4) return;
+    if (typeof value === 'string') {
+      if (value.length > 20000) return;
+      texts.push(value);
+      if (FILE_INPUT.test(key) && value.length <= 1000 && !value.includes('\n')) {
+        files.push(value.replace(/^file:\/\/(?:\/(?=[a-z]:))?/i, ''));
+      }
+    } else if (Array.isArray(value)) value.forEach((v) => visit(v, key, depth + 1));
+    else if (isObj(value)) for (const [k, v] of Object.entries(value)) visit(v, k, depth + 1);
+  };
+  visit(input, '', 0);
+  return CHANGING_TOOL.test(tool) ? { texts, changes: files, reads: [] } : { texts, changes: [], reads: files };
+}
+
 /**
  * What a request touches, in full: the whole command (never the shortened text the card
- * shows), every file path, the web host and the MCP tool. Rules match against this.
+ * shows), every file path, the web host and the MCP tool. Rules match against this. `more`
+ * holds what only never-allow and always-ask rules look at.
  */
 function subjectOf(agent, tool, input, base) {
-  const subject = { command: null, paths: null, host: null, mcp: null };
+  const subject = { command: null, shell: null, paths: null, host: null, mcp: null, more: null };
+  const detail = base.detail || {};
   if (base.kind === 'shell') {
     subject.command =
       agent === 'codex' ? commandText(input.command !== undefined ? input.command : input.cmd).text : str(input.command);
+    subject.shell = detail.shell || null;
   }
-  const detail = base.detail || {};
   if (detail.type === 'diff') {
     subject.paths = detail.files.flatMap((f) => [f.path, f.movedTo]).filter(Boolean);
   } else if (detail.type === 'file') {
@@ -332,7 +357,14 @@ function subjectOf(agent, tool, input, base) {
   }
   if (detail.type === 'url' && detail.host) subject.host = str(detail.host).toLowerCase();
   const mcp = parseMcpName(tool);
-  if (mcp) subject.mcp = `${mcp.server}/${mcp.tool}`;
+  if (mcp) {
+    subject.mcp = `${mcp.server}/${mcp.tool}`;
+    subject.more = toolInputs(mcp.tool, input);
+  } else if (tool === 'Grep' && input.glob) {
+    subject.more = { texts: [], changes: [], reads: str(input.glob).split(/[\s,]+/).filter(Boolean) };
+  } else if (base.kind === 'other') {
+    subject.more = toolInputs(tool, input);
+  }
   return subject;
 }
 

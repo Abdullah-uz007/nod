@@ -17,7 +17,12 @@
     denied: { tone: 'deny', icon: 'x', text: () => 'Denied', sub: (agent) => `${agent} will try another way` },
     deferred: { tone: 'neutral', icon: 'back', text: (agent) => `Passed to ${agent}`, sub: () => 'Answer it there' },
     elsewhere: { tone: 'neutral', icon: 'check', text: (agent) => `Handled in ${agent}` },
-    expired: { tone: 'neutral', icon: 'clock', text: () => 'Timed out', sub: (agent) => `${agent} will ask you directly` },
+    expired: {
+      tone: 'neutral',
+      icon: 'clock',
+      text: () => 'Timed out',
+      sub: (agent, _hint, held) => (held ? `${agent} didn't run it` : `${agent} will ask you directly`),
+    },
   };
 
   let settings = {
@@ -250,6 +255,21 @@
     return box;
   }
 
+  /** Why the card is here, when an always-ask rule brought it up. */
+  function ruleBlock(rule) {
+    if (!rule) return null;
+    const box = el('div', 'rule-why');
+    const text = el('div');
+    if (rule.builtIn) {
+      text.append(rule.note);
+    } else {
+      text.append('Your rule: always ask about ', el('code', null, rule.pattern));
+      if (rule.note) text.append(el('div', 'rule-note', rule.note));
+    }
+    box.append(icon('shield', 14), text);
+    return box;
+  }
+
   // ---------- the card ----------
 
   function button(className, label, shortcut, onClick) {
@@ -334,6 +354,8 @@
     if (detail) body.append(detail);
     const risk = riskBlock(card.risk);
     if (risk) body.append(risk);
+    const rule = ruleBlock(card.rule);
+    if (rule) body.append(rule);
     root.append(body);
 
     const keys = settings.shortcuts || {};
@@ -345,7 +367,9 @@
     root.append(actions);
 
     const links = el('div', 'links');
-    links.append(link('link-defer', 'back', `Answer in ${card.agentName}`, () => act('defer')));
+    // An action the agent is holding has no prompt of its own to go back to.
+    if (card.held) links.append(el('span', 'link-note', `${card.agentName} is waiting. No answer means no.`));
+    else links.append(link('link-defer', 'back', `Answer in ${card.agentName}`, () => act('defer')));
     if (card.alwaysAllow) {
       const always = link('link-always', 'shield', card.alwaysAllow.label, () => act('always'));
       always.title = card.alwaysAllow.hint;
@@ -457,7 +481,7 @@
     applyState(state);
   }
 
-  function onOutcome({ id, outcome, hold }) {
+  function onOutcome({ id, outcome, held, hold }) {
     const node = stack.querySelector('.card');
     if (!node || node.dataset.id !== id) return;
     busy = true;
@@ -471,7 +495,7 @@
     const badge = el('div', 'outcome-icon');
     badge.append(icon(spec.icon, 22));
     const text = spec.text(agentName);
-    const sub = spec.sub ? spec.sub(agentName, node.dataset.alwaysHint) : '';
+    const sub = spec.sub ? spec.sub(agentName, node.dataset.alwaysHint, held) : '';
     inner.append(badge, el('div', 'outcome-text', text));
     if (sub) inner.append(el('div', 'outcome-sub', sub));
     box.append(inner);

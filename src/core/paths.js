@@ -11,10 +11,25 @@ function looksWindows(p) {
   return /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('\\\\');
 }
 
+/** Forward slashes, no slash at the end, and "." and ".." resolved. */
 function normPath(p) {
   let s = str(p).replace(/\\/g, '/');
+  if (/(?:^|\/)\.{1,2}(?:\/|$)/.test(s)) s = withoutDots(s);
   if (s.length > 1) s = s.replace(/\/+$/, '');
   return s;
+}
+
+function withoutDots(s) {
+  const root = (/^(?:[a-zA-Z]:\/|\/{1,2})/.exec(s) || [''])[0];
+  const out = [];
+  for (const part of s.slice(root.length).split('/')) {
+    if (part === '' || part === '.') continue;
+    const last = out[out.length - 1];
+    if (part !== '..') out.push(part);
+    else if (last && last !== '..' && last !== '~') out.pop();
+    else if (!root) out.push(part);
+  }
+  return root + out.join('/') || '.';
 }
 
 function isAbsolute(p) {
@@ -31,7 +46,7 @@ function isInside(child, parent) {
   const c0 = str(child);
   const p0 = str(parent);
   if (!c0 || !p0) return true;
-  if (!isAbsolute(c0)) return !/(^|[\\/])\.\.([\\/]|$)/.test(c0);
+  if (!isAbsolute(c0)) return !/^\.\.(\/|$)/.test(normPath(c0));
   if (c0.startsWith('~')) return false;
   const win = looksWindows(c0) || looksWindows(p0);
   let c = normPath(c0);
