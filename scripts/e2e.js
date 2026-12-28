@@ -17,7 +17,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const electron = require('electron');
-const { demoPayloads } = require('../src/core/demo');
+const { demoPayloads, demoFinish } = require('../src/core/demo');
 const { codexShells } = require('../test/helpers');
 
 const ROOT = path.join(__dirname, '..');
@@ -459,12 +459,15 @@ async function main() {
     await step('The tray menu builds, with every setting in it', async () => {
       const menu = await main.eval('nodDebug.menu()');
       const labels = menu.map((m) => m.label);
-      for (const label of ['Pause', 'Show a demo', 'Position', 'Appearance', 'Sound', 'Show settings file', 'Quit Nod']) {
+      for (const label of ['Pause', 'Show a demo', 'Position', 'Appearance', 'Finished card', 'Sound', 'Show settings file', 'Quit Nod']) {
         assert.ok(labels.includes(label), `missing "${label}"`);
       }
       assert.ok(labels.some((l) => /Claude Code/.test(l)) && labels.some((l) => /Codex/.test(l)), 'agent items');
       const position = menu.find((m) => m.label === 'Position').submenu;
       assert.deepEqual(position.filter((p) => p.checked).map((p) => p.label), ['Bottom right']);
+      const finished = menu.find((m) => m.label === 'Finished card').submenu;
+      assert.deepEqual(finished.map((f) => f.label), ['Off', 'After 1 min of work', 'After 5 min of work', 'Every time']);
+      assert.deepEqual(finished.filter((f) => f.checked).map((f) => f.label), ['After 1 min of work']);
       // macOS labels shortcuts with symbols (⌥⌘Y), Windows and Linux spell them out (Ctrl+Alt+Y).
       const allowLabel = process.platform === 'darwin' ? /⌥⌘Y allow/ : /Alt\+Y allow/;
       assert.match(labels.find((l) => l.startsWith('Shortcuts')), allowLabel);
@@ -498,7 +501,7 @@ async function main() {
     });
 
     const hooks = {};
-    await step('Connecting adds both hooks to each agent', async () => {
+    await step("Connecting adds Nod's hooks to each agent", async () => {
       await main.eval('nodDebug.connect()');
       const read = (...file) => JSON.parse(fs.readFileSync(path.join(agentHome, ...file), 'utf8')).hooks;
       hooks.claude = read('claude', 'settings.json');
@@ -506,9 +509,14 @@ async function main() {
       hooks.claudeCheck = hooks.claude.PreToolUse[0].hooks[0];
       hooks.codexAsk = hooks.codex.PermissionRequest[0].hooks[0];
       hooks.codexCheck = hooks.codex.PreToolUse[0].hooks[0];
+      hooks.claudeStop = hooks.claude.Stop[0].hooks[0];
+      hooks.codexStop = hooks.codex.Stop[0].hooks[0];
       assert.equal(hooks.claude.PermissionRequest[0].hooks[0].url, `http://127.0.0.1:${port}/v1/hooks/claude`);
       assert.match(hooks.codexAsk.command, /nod-hook\.js codex"?$/);
       assert.match(hooks.codexCheck.command, /nod-rules\.js codex 600"?$/);
+      assert.match(hooks.claudeStop.args.join(' '), /nod-hook\.js finished claude$/);
+      assert.deepEqual(hooks.claude.StopFailure, hooks.claude.Stop);
+      assert.match(hooks.codexStop.command, /nod-hook\.js finished codex"?$/);
       const labels = (await main.eval('nodDebug.menu()')).map((m) => m.label);
       assert.ok(labels.includes('Claude Code: connected') && labels.includes('Codex: connected'), labels.join(', '));
     });
@@ -521,6 +529,153 @@ async function main() {
       const { code, answer } = await hook;
       assert.equal(code, 0);
       assert.equal(answer.decision.behavior, 'deny');
+    });
+
+    const finishedCard = (selector = '') => `document.querySelector('.card.finished:not(.leaving) ${selector}')`;
+    const noCard = () => cdp.waitFor(`!document.querySelector('.card')`, 'the card to leave');
+    const opened = () => main.eval('nodDebug.opened');
+    /** Claude Code stops after some minutes of work in a new chat, and runs the hook for that. */
+    const finish = async (more = {}) => {
+      const { payload } = demoFinish({ dir: agentHome, session_id: crypto.randomUUID(), ...more });
+      const hook = hooks.claude[payload.hook_event_name][0].hooks[0];
+      assert.deepEqual(await startHook(hook, payload, { NOD_HOME: home }), { code: 0, answer: null });
+      return payload;
+    };
+
+    await step('Claude Code finishes: the card says what it did, and opens the chat', async () => {
+      await noCard();
+      await main.eval(`
+        nodDebug.opened = [];
+        nodDebug.shell.openExternal = async (link) => { nodDebug.opened.push(link); };
+        nodDebug.idle = 0;
+        nodDebug.powerMonitor.getSystemIdleTime = () => nodDebug.idle;
+        0`);
+      const { session_id: chat } = await finish();
+      await cdp.waitFor(finishedCard('.btn-open'), 'the finished card');
+      const text = (selector) => cdp.eval(`${finishedCard(selector)}.textContent`);
+      assert.equal(await text('.title'), 'Finished in 12 min');
+      assert.equal(await text('.summary'), 'New checkout page');
+      assert.match(await text('.words'), /^The checkout now fits on one page, and all 48 tests pass\./);
+      assert.match(await text('.changed'), /^6 files changed.*page\.tsx/);
+      assert.match(await cdp.eval(`document.querySelector('[aria-live]').textContent`), /^Claude Code finished in 12 min in acme-web\.$/);
+      // Too early: both the page and the app must ignore it.
+      await cdp.eval(`${finishedCard('.btn-open')}.click()`);
+      await cdp.eval(`window.nod.openChat(${finishedCard()}.dataset.id)`);
+      await sleep(350);
+      assert.deepEqual(await opened(), [], 'an early click must be ignored');
+      await sleep(400);
+      await cdp.click(finishedCard('.btn-open'));
+      await noCard();
+      assert.deepEqual(await opened(), [`claude://resume?session=${chat}`]);
+      await cdp.waitFor(`document.body.classList.contains('is-hidden')`, 'the window to hide');
+    });
+
+    await step('An error stops Claude Code: the card says so, and Close closes it', async () => {
+      await finish({ minutes: 7, hook_event_name: 'StopFailure', last_assistant_message: 'API Error: 529 Overloaded.' });
+      await cdp.waitFor(finishedCard('.btn-close'), 'the card');
+      assert.equal(await cdp.eval(`${finishedCard('.title')}.textContent`), 'Stopped after 7 min');
+      assert.equal(await cdp.eval(`${finishedCard()}.classList.contains('failed')`), true);
+      await sleep(700);
+      await cdp.click(finishedCard('.btn-close'));
+      await noCard();
+      assert.equal((await opened()).length, 1, 'Close opens nothing');
+    });
+
+    await step('Codex finishes: its card leads to its own app', async () => {
+      const id = '01a2b3c4-d5e6-7f80-9a1b-2c3d4e5f6071';
+      const transcript = path.join(agentHome, 'codex', 'sessions', `rollout-${id}.jsonl`);
+      const started = new Date(Date.now() - 3 * 60000).toISOString();
+      const entries = [
+        { timestamp: started, type: 'session_meta', payload: { id, originator: 'Codex Desktop', source: 'vscode', thread_source: 'user' } },
+        { timestamp: started, type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-1', turn_attribution: { turn_trigger: 'composer' } } },
+      ];
+      fs.mkdirSync(path.dirname(transcript), { recursive: true });
+      fs.writeFileSync(transcript, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+      const { cwd } = demos['codex-push'].payload;
+      const payload = { session_id: id, turn_id: 'turn-1', transcript_path: transcript, cwd, hook_event_name: 'Stop', last_assistant_message: 'The import is twice as fast.' };
+      assert.deepEqual(await startHook(hooks.codexStop, payload, { NOD_HOME: home }), { code: 0, answer: null });
+      await cdp.waitFor(finishedCard('.btn-open'), 'the card');
+      assert.equal(await cdp.eval(`${finishedCard('.title')}.textContent`), 'Finished in 3 min');
+      await sleep(700);
+      await cdp.click(finishedCard('.btn-open'));
+      await noCard();
+      assert.equal((await opened()).at(-1), `codex://threads/${id}`);
+    });
+
+    await step('A finished card leaves by itself, but not while you are away or point at it', async () => {
+      const bar = `${finishedCard('.timebar i')}?.getAnimations()[0]`;
+      const until = (state) => cdp.waitFor(`${bar}?.playState === '${state}'`, `the time to be ${state}`);
+      await main.eval('nodDebug.idle = 60');
+      await finish();
+      await until('paused');
+      await main.eval('nodDebug.idle = 0');
+      await until('running');
+      const point = async (element) => {
+        const { x, y } = await cdp.eval(`(({ x, y }) => ({ x: x + 5, y: y + 5 }))(${element}.getBoundingClientRect())`);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      };
+      await point(finishedCard('.title'));
+      await until('paused');
+      await point('document.body');
+      await until('running');
+      await cdp.eval(`${bar}.finish()`);
+      await noCard();
+    });
+
+    await step('Requests come first, and a finished card leaves when its chat goes on', async () => {
+      const { session_id } = await finish();
+      await cdp.waitFor(finishedCard(), 'the finished card');
+      const other = request(port, token, { route: '/v1/hooks/codex', body: demos['codex-push'].payload });
+      await cdp.waitFor(`${topCard('.counter')}?.textContent === '1 of 2' && !${finishedCard()}`, 'the request, in front');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      await other;
+      await cdp.waitFor(finishedCard(), 'the finished card again');
+      const same = request(port, token, { route: '/v1/hooks/claude', body: { ...claudeShell('npm test'), session_id } });
+      await cdp.waitFor(`${topCard('.btn-allow')} && !${finishedCard()}`, 'the request of the same chat');
+      assert.equal(await cdp.eval(`Boolean(${topCard('.counter')})`), false, 'nothing waits behind it');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      await same;
+      await noCard();
+
+      const { transcript_path: transcript } = await finish();
+      await cdp.waitFor(finishedCard(), 'the finished card');
+      fs.appendFileSync(transcript, `${JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), origin: { kind: 'human' } })}\n`);
+      await noCard();
+    });
+
+    await step('Your setting decides which finishes get a card, and pausing hides them', async () => {
+      const none = async (why) => {
+        await sleep(900);
+        assert.equal(await cdp.eval(`Boolean(document.querySelector('.card'))`), false, why);
+      };
+      await finish({ minutes: 0.5 });
+      await none('less than a minute');
+      assert.ok(await main.eval("nodDebug.click('Every time')"));
+      await finish({ minutes: 0.5 });
+      await cdp.waitFor(`${finishedCard('.title')}?.textContent === 'Finished in 30 s'`, 'the card');
+      assert.ok(await main.eval("nodDebug.click('Off')"));
+      await noCard();
+      await finish();
+      await none('switched off');
+      assert.ok(await main.eval("nodDebug.click('After 1 min of work')"));
+      await finish();
+      await cdp.waitFor(finishedCard(), 'the card');
+      await main.eval("nodDebug.click('Pause')");
+      await noCard();
+      await finish();
+      await none('paused');
+      await main.eval("nodDebug.click('Pause')");
+    });
+
+    await step("The demo's finished card doesn't open a chat that isn't there", async () => {
+      const before = await opened();
+      const { payload } = demoFinish({ dir: agentHome });
+      await startHook(hooks.claudeStop, payload, { NOD_HOME: home });
+      await cdp.waitFor(finishedCard('.btn-open'), 'the card');
+      await sleep(700);
+      await cdp.click(finishedCard('.btn-open'));
+      await noCard();
+      assert.deepEqual(await opened(), before);
     });
 
     await step('A never-allow rule blocks a request without a card, and says so', async () => {
@@ -609,7 +764,8 @@ async function main() {
     await step('The History & rules window shows both, and adds a rule', async () => {
       await main.eval('nodDebug.openPanel()');
       panel = await Cdp.connect(debugPort, (t) => t.type === 'page' && t.url.includes('panel.html'));
-      await panel.waitFor(`document.querySelectorAll('#history-list .row').length >= 8`, 'the history rows');
+      // A new window is a new process, and that can take seconds to start on a busy computer.
+      await panel.waitFor(`document.querySelectorAll('#history-list .row').length >= 8`, 'the history rows', 15000);
       await panel.waitFor(`document.querySelector('#chain')?.textContent.includes('passed')`, 'the tamper check');
       const [passedOn, answered, ruleButtons] = await panel.eval(`(() => {
         const rows = [...document.querySelectorAll('.row')].filter((r) => r.querySelector('.kind').textContent === 'Ask 3 questions');

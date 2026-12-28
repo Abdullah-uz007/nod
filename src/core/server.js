@@ -2,11 +2,13 @@
 
 // Nod's local server. Agents POST a hook's payload and the request stays open until you
 // decide. The response body is the hook's answer, so there's no other protocol. Most of them
-// are PermissionRequest hooks; the rule check (check.js) reports PreToolUse ones.
+// are PermissionRequest hooks; the rule check (check.js) reports PreToolUse ones. When an agent
+// has finished, there's nothing to decide, and it gets its empty answer right away.
 //
-//   POST /v1/hooks/claude   Claude Code (native HTTP hook)
-//   POST /v1/hooks/codex    Codex (through bridge/nod-hook.js)
-//   GET  /v1/health         liveness check for setup and the bridge
+//   POST /v1/hooks/claude       Claude Code (native HTTP hook)
+//   POST /v1/hooks/codex        Codex (through bridge/nod-hook.js)
+//   POST /v1/finished/<agent>   either of them has finished (through bridge/nod-hook.js)
+//   GET  /v1/health             liveness check for setup and the bridge
 //
 // HTTP can only ask. Nothing here can approve a request; decisions come from the app's UI.
 
@@ -138,10 +140,10 @@ class NodServer extends EventEmitter {
       return res.end(text);
     }
 
-    const route = /^\/v1\/hooks\/([a-z0-9-]+)$/.exec(url.pathname);
+    const route = /^\/v1\/(hooks|finished)\/([a-z0-9-]+)$/.exec(url.pathname);
     if (!route) return this._reject(res, 404, 'Not found');
     if (req.method !== 'POST') return this._reject(res, 405, 'Use POST');
-    const agent = route[1];
+    const [, kind, agent] = route;
     if (!AGENTS.has(agent)) return this._reject(res, 404, `Unknown agent: ${agent}`);
     if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) {
       return this._reject(res, 415, 'Send application/json');
@@ -171,10 +173,17 @@ class NodServer extends EventEmitter {
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return this._reject(res, 400, 'Body must be a JSON object');
       }
+      if (kind === 'finished') return this._finish(agent, payload, res);
       // The rule check says how long it can wait: it has to answer before its hook's time limit.
       const wait = Number(url.searchParams.get('wait'));
       this._hold(agent, payload, res, wait >= 1 && wait <= 86400 ? wait * 1000 : null);
     });
+  }
+
+  _finish(agent, payload, res) {
+    res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': 0 });
+    res.end();
+    if (!this.paused) this.emit('finish', { agent, payload, receivedAt: Date.now() });
   }
 
   _hold(agent, payload, res, waitMs) {

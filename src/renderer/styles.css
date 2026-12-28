@@ -712,6 +712,99 @@ body.from-top .card.entering {
   color: var(--text-2);
 }
 
+/* ---------- finished ---------- */
+
+.finished .kind {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 24%, transparent);
+}
+
+.finished.failed .kind {
+  color: var(--careful);
+  background: var(--careful-bg);
+  box-shadow: inset 0 0 0 1px var(--careful-line);
+}
+
+.words {
+  margin: 11px 0 0;
+  font-size: 13px;
+  line-height: 19px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.changed {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.changed .icon {
+  color: var(--text-3);
+}
+
+.changed-count {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.changed :is(.path, .names) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 11.5px/16px var(--mono);
+}
+
+/* The end of a path says more than its start. */
+.changed .path {
+  direction: rtl;
+  text-align: left;
+}
+
+.changed .path bdi {
+  direction: ltr;
+}
+
+.changed-more {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.still-running {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.still-running .icon {
+  margin-top: 1px;
+  color: var(--text-3);
+}
+
+.finished .actions {
+  padding-bottom: 16px;
+}
+
+/* Its time only runs while you can see it, and not while you're on it. */
+:is(body.is-hidden, body.away) .finished .timebar i,
+.finished:is(.held, :focus-within) .timebar i {
+  animation-play-state: paused;
+}
+
 /* ---------- questions ---------- */
 
 /* If the names don't fit, only the longest ones get cut. */

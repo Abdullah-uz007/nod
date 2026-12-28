@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 'use strict';
 
-// Nod hook bridge, for agents whose hooks can only run a command (like Codex).
+// Nod hook bridge, for hooks that can only run a command: all of Codex's, and the ones that
+// tell Nod when Claude Code has finished (over HTTP it would complain whenever Nod is closed).
 //
-//   node nod-hook.js codex     reads the hook payload on stdin, forwards it to Nod,
-//                              and prints Nod's answer on stdout.
+//   node nod-hook.js codex             reads the hook payload on stdin, forwards it to Nod,
+//                                      and prints Nod's answer on stdout.
+//   node nod-hook.js finished codex    forwards it too, but there's nothing to answer.
 //
 // It always fails open: if Nod isn't running, is paused, or anything goes wrong, it prints
 // nothing and exits 0, so the agent shows its normal approval prompt. It has no dependencies
@@ -16,6 +18,7 @@ const path = require('node:path');
 const http = require('node:http');
 
 const AGENTS = new Set(['claude', 'codex']);
+const FINISHED_SEC = 3; // nobody has to answer, so don't keep the agent waiting
 
 function quietExit() {
   process.exit(0);
@@ -47,14 +50,14 @@ function readStdin() {
   });
 }
 
-function forward({ port, token, timeoutSec }, agent, body) {
+function forward({ port, token }, route, body, waitSec) {
   return new Promise((resolve) => {
     const req = http.request(
       {
         host: '127.0.0.1',
         port,
         method: 'POST',
-        path: `/v1/hooks/${agent}`,
+        path: route,
         agent: false,
         headers: {
           'Content-Type': 'application/json',
@@ -69,8 +72,7 @@ function forward({ port, token, timeoutSec }, agent, body) {
         res.on('error', () => resolve(''));
       },
     );
-    // Give up a little before the agent's own hook timeout so we exit cleanly.
-    req.setTimeout(Math.max(5, timeoutSec - 5) * 1000, () => req.destroy());
+    req.setTimeout(waitSec * 1000, () => req.destroy());
     req.on('error', (err) => {
       note(err.code === 'ECONNREFUSED' ? 'Nod is not running' : err.message);
       resolve('');
@@ -80,7 +82,9 @@ function forward({ port, token, timeoutSec }, agent, body) {
 }
 
 async function main() {
-  const agent = String(process.argv[2] || 'codex').toLowerCase();
+  const words = process.argv.slice(2).map((word) => word.toLowerCase());
+  const finished = words[0] === 'finished';
+  const agent = words[finished ? 1 : 0] || 'codex';
   if (!AGENTS.has(agent)) return quietExit();
 
   const body = await readStdin();
@@ -98,7 +102,12 @@ async function main() {
     return quietExit();
   }
 
-  const answer = (await forward(cfg, agent, body)).trim();
+  if (finished) {
+    await forward(cfg, `/v1/finished/${agent}`, body, FINISHED_SEC);
+    return quietExit(); // never an answer, because that could make the agent go on
+  }
+  // Give up a little before the agent's own hook timeout so we exit cleanly.
+  const answer = (await forward(cfg, `/v1/hooks/${agent}`, body, Math.max(5, cfg.timeoutSec - 5))).trim();
   if (!answer.startsWith('{')) return quietExit();
   // Exit only once the answer is flushed; stdout to a pipe can be asynchronous.
   process.stdout.write(`${answer}\n`, () => process.exit(0));

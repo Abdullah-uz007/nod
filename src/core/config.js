@@ -44,10 +44,13 @@ function defaults(platform = process.platform) {
       denyKey: DEFAULT_KEYS.deny,
       paused: false,
       ruleToasts: true,
+      finishedAfterSec: 60, // how long an agent has to work for a finished card; 0: always, null: never
     },
     history: { enabled: true },
   };
 }
+
+const isSeconds = (v) => Number.isInteger(v) && v >= 0 && v <= 86400;
 
 function newToken() {
   return crypto.randomBytes(32).toString('hex');
@@ -78,6 +81,7 @@ function sanitize(raw, platform) {
       denyKey,
       paused: typeof ui.paused === 'boolean' ? ui.paused : base.ui.paused,
       ruleToasts: typeof ui.ruleToasts === 'boolean' ? ui.ruleToasts : base.ui.ruleToasts,
+      finishedAfterSec: isSeconds(ui.finishedAfterSec) || ui.finishedAfterSec === null ? ui.finishedAfterSec : base.ui.finishedAfterSec,
     },
     history: { enabled: typeof history.enabled === 'boolean' ? history.enabled : base.history.enabled },
   };

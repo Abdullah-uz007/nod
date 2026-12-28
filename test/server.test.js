@@ -62,6 +62,28 @@ test('holds the request open until a decision arrives', async () => {
   assert.equal(server.respond(request.id, answer), false, 'a second answer is ignored');
 });
 
+test('an agent that has finished gets its answer at once', async (t) => {
+  t.after(() => (server.paused = false));
+  const finished = [];
+  const onFinish = (finish) => finished.push(finish);
+  const onRequest = () => assert.fail('there is nothing to decide');
+  server.on('finish', onFinish).on('request', onRequest);
+  t.after(() => server.off('finish', onFinish).off('request', onRequest));
+  const stop = (agent, headers = auth) =>
+    send(port, { path: `/v1/finished/${agent}`, body: { session_id: 'a', hook_event_name: 'Stop' }, headers }).done;
+  for (const agent of ['claude', 'codex']) {
+    const { status, text } = await stop(agent);
+    assert.deepEqual([status, text], [200, ''], agent);
+  }
+  assert.deepEqual(finished.map((f) => [f.agent, f.payload.session_id]), [['claude', 'a'], ['codex', 'a']]);
+  assert.ok(Math.abs(Date.now() - finished[0].receivedAt) < 5000);
+  assert.equal((await stop('claude', {})).status, 401);
+  assert.equal((await stop('someone')).status, 404);
+  server.paused = true;
+  assert.equal((await stop('claude')).status, 200);
+  assert.equal(finished.length, 2, 'nothing while you have paused Nod');
+});
+
 test('"no decision" is an empty 200', async () => {
   const seen = once(server, 'request');
   const { done } = send(port, { path: '/v1/hooks/codex', body: { tool_name: 'Bash' }, headers: auth });

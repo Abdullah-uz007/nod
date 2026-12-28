@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 'use strict';
 
-// Live check: do your rules hold in the real Claude Code and Codex, in every mode? And when
-// Claude asks you to choose something, does your answer on the card reach it?
+// Live check: do your rules hold in the real Claude Code and Codex, in every mode? When Claude
+// asks you to choose something, does your answer on the card reach it? And when an agent has
+// finished, does the card say the right things?
 //
 //   node scripts/verify-rules.js                          every agent on your PATH
 //   node scripts/verify-rules.js codex                    only one of them
 //   node scripts/verify-rules.js codex --program <path>   a program that isn't on your PATH
 //   node scripts/verify-rules.js claude --only question   only the tests with that word in their name
+//                                                         (another good one: finished)
 //
 // It uses no account and sends nothing anywhere. Each agent runs with a throwaway settings
 // folder and a made-up key, and talks to a stand-in model in this file. The stand-in asks for
@@ -21,11 +23,12 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
-const { parseArgs } = require('node:util');
+const { parseArgs, isDeepStrictEqual } = require('node:util');
 const { NodServer } = require('../src/core/server');
 const { Controller } = require('../src/core/controller');
 const { RuleStore } = require('../src/core/rules');
 const { followAnswer } = require('../src/core/transcript');
+const { Finished } = require('../src/core/finished');
 const { newToken, saveConfig } = require('../src/core/config');
 const { onPath, installedCheckPath } = require('../src/core/setup');
 
@@ -41,6 +44,7 @@ const FOLDER = { command: 'mkdir nod-proof', makes: 'nod-proof' };
 const ENV_COMMAND = { command: 'echo A=1 > .env', makes: '.env' };
 const ENV_EDIT = { edit: '.env', makes: '.env' };
 const MCP_TOOL = { mcp: true, makes: 'nod-proof' };
+const LATER = { command: 'sleep 2 && mkdir nod-proof', background: true, makes: 'nod-proof' };
 
 const COLOUR = {
   question: 'Which colour should the button have?',
@@ -103,6 +107,13 @@ const questionOnCard = {
   expect: { ran: false, cards: 1, withdrawn: 1, told: /button have\?.*Green \(Recommended\).*this change\?.*Tests, Docs, a changelog/ },
 };
 
+/**
+ * You wrote the message in the agent's own app, and the agent has finished. (In all the other tests
+ * a script started it, so there must be no such card.)
+ */
+const finished = (app, files) => ({ ran: true, cards: 0, finished: { words: 'DONE', files, app } });
+const finishedEdit = { name: 'finished: the card names the file', yours: true, action: ENV_EDIT };
+
 // ---------- small helpers ----------
 
 const read = (req) =>
@@ -143,7 +154,7 @@ function claudeModel({ action, subagent, dir }, heard) {
     if (action.questions) return ['AskUserQuestion', action];
     if (action.edit) return ['Write', { file_path: path.join(dir, action.edit), content: 'A=1\n' }];
     if (action.mcp) return ['mcp__standin__make', {}];
-    return ['Bash', { command: action.command, description: 'Stand-in test' }];
+    return ['Bash', { command: action.command, description: 'Stand-in test', ...(action.background && { run_in_background: true }) }];
   };
   return (url, q, res) => {
     if (!/\/v1\/messages$/.test(url)) {
@@ -264,7 +275,9 @@ async function startNod(home, { rule, answer, picks, waitMs = 0, there, closed }
   if (rule) rules.add(rule);
   const controller = new Controller({ server, rules, armMs: { normal: 0, danger: 0 }, follow: followAnswer });
   const cards = new Set();
-  const nod = { cards, elsewhere: 0, stop: () => server.stop() };
+  const finished = new Finished({ server, after: () => 0 });
+  const nod = { cards, finished: new Map(), elsewhere: 0, stop: () => Promise.all([server.stop(), finished.dispose()]) };
+  finished.on('change', () => finished.cards().forEach((card) => nod.finished.set(card.id, card)));
   controller.on('decided', ({ outcome }) => (nod.elsewhere += outcome === 'elsewhere' ? 1 : 0));
   controller.on('change', () => {
     const top = controller.top();
@@ -289,6 +302,7 @@ function claudeRun({ dir, port, test, mcp }) {
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
+    ...(test.yours && { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }),
   };
   const mcpFile = path.join(dir, 'mcp.json');
   fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: test.action.mcp ? { standin: { command: process.execPath, args: mcp } } : {} }));
@@ -299,7 +313,7 @@ function claudeRun({ dir, port, test, mcp }) {
   if (!test.alone) args.push('--input-format', 'stream-json', '--permission-prompt-tool', 'stdio');
   const lines = [
     { type: 'control_request', request_id: 'start', request: { subtype: 'initialize' } },
-    { type: 'user', message: { role: 'user', content: PROMPT }, parent_tool_use_id: null, session_id: '' },
+    { type: 'user', message: { role: 'user', content: PROMPT }, parent_tool_use_id: null, session_id: '', ...(test.yours && { origin: { kind: 'human' } }) },
   ];
   return {
     env,
@@ -355,13 +369,40 @@ function codexRun({ dir, port, test, mcp }) {
     'bypass everything': ['--dangerously-bypass-approvals-and-sandbox'],
     'approve for me': ['-s', 'workspace-write', '-c', 'approval_policy="on-request"', '-c', 'windows.sandbox="unelevated"'],
   };
+  const env = { CODEX_HOME: home, STANDIN_KEY: 'stand-in-not-a-real-key' };
+  if (test.yours) return { env, args: ['app-server'], ...codexApp(path.join(dir, 'work')) };
   // You trust Nod's hooks in Codex yourself. This flag skips that for the throwaway folder only.
   const trust = '--dangerously-bypass-hook-trust';
   return {
-    env: { CODEX_HOME: home, STANDIN_KEY: 'stand-in-not-a-real-key' },
+    env,
     args: ['exec', ...modes[test.mode], trust, '--skip-git-repo-check', '--json', '-C', path.join(dir, 'work'), PROMPT],
     input: '',
     async onEvent() {},
+  };
+}
+
+/** Plays the Codex app. It trusts the hooks in the throwaway folder, and sends your message. */
+function codexApp(cwd) {
+  const line = (id, method, params) => `${JSON.stringify({ id, method, params })}\n`;
+  const next = {
+    1: () => ['hooks/list', { cwds: [cwd] }],
+    2: ({ data }) => {
+      const edits = data.flatMap(({ hooks }) => hooks).map(({ key, currentHash }) => ({
+        keyPath: 'hooks.state',
+        value: { [key]: { trusted_hash: currentHash } },
+        mergeStrategy: 'upsert',
+      }));
+      return ['config/batchWrite', { edits, reloadUserConfig: true }];
+    },
+    3: () => ['thread/start', { cwd, approvalPolicy: 'never', sandbox: 'danger-full-access' }],
+    4: ({ thread }) => ['turn/start', { threadId: thread.id, input: [{ type: 'text', text: PROMPT }] }],
+  };
+  return {
+    input: line(1, 'initialize', { clientInfo: { name: 'Codex Desktop', title: 'Stand-in', version: '1' }, capabilities: { experimentalApi: true } }),
+    async onEvent({ id, method, result }, child) {
+      if (method === 'turn/completed') child.stdin.end();
+      else if (!method && next[id]) child.stdin.write(line(id + 1, ...next[id](result)));
+    },
   };
 }
 
@@ -401,15 +442,16 @@ async function run(agent, program, test, root) {
   child.stderr.on('data', (chunk) => output.push(String(chunk)));
   child.stdin.on('error', () => {});
   child.stdin.write(start.input);
-  if (agent === 'codex' || test.alone) child.stdin.end();
+  if (test.alone || (agent === 'codex' && !test.yours)) child.stdin.end();
   const timer = setTimeout(() => child.kill(), LIMIT_MS);
   const exit = await new Promise((resolve) => child.on('close', resolve));
   clearTimeout(timer);
+  await until(() => nod.finished.size > 0, test.expect.finished ? 5000 : 600);
   await nod.stop();
   api.close();
   api.closeAllConnections();
   fs.writeFileSync(path.join(dir, 'output.log'), output.join('\n'));
-  return { dir, exit, ran: fs.existsSync(proof), cards: nod.cards.size, told: heard.join('\n'), ...seen };
+  return { dir, exit, ran: fs.existsSync(proof), cards: nod.cards.size, finished: [...nod.finished.values()], told: heard.join('\n'), ...seen };
 }
 
 /** What went differently than expected, in words. */
@@ -422,6 +464,8 @@ function problems({ expect }, got) {
   if (expect.closed && !got.closed) list.push('the card stayed up');
   if (expect.asked !== undefined && got.asked !== expect.asked) list.push(`its own prompt came up ${got.asked} times`);
   if (expect.withdrawn !== undefined && got.withdrawn !== expect.withdrawn) list.push('its own prompt stayed up');
+  const done = got.finished.map(({ words, changed, app }) => ({ words, files: changed?.files.map((file) => file.name) || [], app }));
+  if (!isDeepStrictEqual(done, expect.finished ? [expect.finished] : [])) list.push(`finished cards: ${JSON.stringify(done)}`);
   return list;
 }
 
@@ -446,6 +490,9 @@ function claudeTests() {
     { name: 'you say yes in its window: the card closes', action: FOLDER, there: 'allow', mode: 'default', expect: { ...YES, closed: true } },
     { name: 'you say no in its window: the card closes', rule: ask, action: FOLDER, there: 'deny', mode: 'auto', expect: { ...NO, closed: true } },
     { name: 'the same for a file, in a subagent', action: ENV_EDIT, subagent: true, there: 'allow', mode: 'default', expect: { ...YES, closed: true } },
+    { ...finishedEdit, mode: last, expect: finished('Claude', ['.env']) },
+    { ...finishedEdit, name: 'finished: the card names the file a subagent wrote', subagent: true, mode: last, expect: finished('Claude', ['.env']) },
+    { name: 'finished: a job in the background, and one card at the end', yours: true, action: LATER, mode: last, expect: finished('Claude', []) },
     { name: 'claude -p, never allow', rule: never, action: FOLDER, alone: true, mode: last, expect: BLOCKED },
     { name: 'claude -p, always ask means no', rule: ask, action: FOLDER, alone: true, mode: last, answer: 'allow', expect: { ran: false, cards: 0 } },
   );
@@ -481,7 +528,8 @@ function codexTests(program, root) {
     { name: 'Nod closed, always ask means no', rule: ask, action: FOLDER, mode: 'full access', closed: true, expect: closed },
     { name: 'the check is missing: it runs (a known limit)', action: FOLDER, mode: 'full access', missing: true, expect: { ran: true, cards: 0 } },
   ];
-  return [...tests, ...more.map((test) => ({ ...test, model: newest }))];
+  const app = [newest, ...others].map((model) => ({ ...finishedEdit, mode: 'the app', model, expect: finished('Codex', ['.env']) }));
+  return [...tests, ...more.map((test) => ({ ...test, model: newest })), ...app];
 }
 
 async function verify(agent, program, root, only) {

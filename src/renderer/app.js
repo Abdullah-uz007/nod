@@ -10,6 +10,7 @@
   const live = document.getElementById('live');
   const toastBox = document.getElementById('toasts');
   const TOAST_MS = 3600;
+  const FINISHED_MS = 30000; // how long a finished card stays while you're there to see it
 
   const OUTCOMES = {
     allowed: { tone: 'ok', icon: 'check', text: () => 'Allowed', sub: (agent) => `${agent} is continuing` },
@@ -273,6 +274,37 @@
     return box;
   }
 
+  /** Which files changed, on one line. */
+  function changedBlock({ count, files }) {
+    const wrap = el('div', 'detail');
+    const line = el('div', 'changed');
+    const names = el('span', count === 1 ? 'path' : 'names');
+    names.append(el('bdi', null, files[0].name));
+    line.append(icon('file', 13), el('span', 'changed-count', `${count} file${count === 1 ? '' : 's'} changed`), names, el('span', 'changed-more'));
+    line.title = files.map((file) => file.path).join('\n');
+    wrap.append(line);
+    return wrap;
+  }
+
+  /** Names as many of the changed files as fit on the line, and counts the others. */
+  function fitNames(node, { count, files }) {
+    const box = node.querySelector('.names');
+    if (!box) return;
+    for (let shown = files.length; shown > 0; shown -= 1) {
+      box.firstChild.textContent = files.slice(0, shown).map((file) => file.name).join(', ');
+      node.querySelector('.changed-more').textContent = count > shown ? `+${count - shown}` : '';
+      if (box.scrollWidth <= box.clientWidth) return;
+    }
+  }
+
+  /** What the agent started and left running, like a dev server. */
+  function runningBlock([first, ...others]) {
+    const box = el('div', 'still-running');
+    box.append(icon('clock', 14), el('span', null, `Still running: ${first}${others.length ? `, and ${others.length} more` : ''}`));
+    if (others.length) box.title = [first, ...others].join('\n');
+    return box;
+  }
+
   // ---------- the card ----------
 
   function button(className, label, shortcut, onClick) {
@@ -352,6 +384,41 @@
     root.append(body, actions);
   }
 
+  /** Work that's done: what the agent says about it, and the way to its chat. Nothing to answer. */
+  function buildFinished(card, root) {
+    root.classList.add('finished');
+    root.classList.toggle('failed', card.failed);
+    root.setAttribute('role', 'dialog');
+    const body = el('div', 'body');
+    body.append(titleRow(card.failed ? 'alert' : 'check', card.id, card.title, card.chat));
+    if (card.words) {
+      const words = el('p', 'words', card.words);
+      words.id = `w-${card.id}`;
+      words.dir = 'auto';
+      root.setAttribute('aria-describedby', words.id);
+      body.append(words);
+    }
+    if (card.changed) body.append(changedBlock(card.changed));
+    if (card.running.length) body.append(runningBlock(card.running));
+
+    const actions = el('div', 'actions');
+    actions.append(button('btn btn-deny btn-close', 'Close', null, () => leaveCard('close')));
+    if (card.app) {
+      const open = button('btn btn-allow btn-open', 'Open chat', null, () => leaveCard('openChat'));
+      open.title = `Shows this chat in ${card.app}`;
+      actions.append(open);
+    } else {
+      actions.classList.add('single');
+    }
+
+    const bar = timeBar(1, FINISHED_MS);
+    bar.firstChild.addEventListener('animationend', () => leaveCard('close'));
+    // It stays while you point at it. (It may come up under a pointer nobody has touched.)
+    root.addEventListener('pointermove', () => root.classList.add('held'));
+    root.addEventListener('pointerleave', () => root.classList.remove('held'));
+    root.append(body, actions, bar);
+  }
+
   /** A question: what you can answer. It's in questions.js. */
   function buildQuestions(card, root) {
     const send = (picks, said) => {
@@ -359,6 +426,16 @@
       act('answer', picks);
     };
     return window.NodQuestions.build(card, root, { el, button, titleRow, announce, send });
+  }
+
+  /** The line at the bottom that gets shorter: how much of the time is left, and how long it takes. */
+  function timeBar(share, ms) {
+    const bar = el('div', 'timebar');
+    const fill = el('i');
+    fill.style.setProperty('--start', share.toFixed(4));
+    fill.style.setProperty('--left', `${ms}ms`);
+    bar.append(fill);
+    return bar;
   }
 
   function buildCard(card, total) {
@@ -387,6 +464,10 @@
     setCounter(root, total);
 
     asking = card.questions ? buildQuestions(card, root) : null;
+    if (card.kind === 'finished') {
+      buildFinished(card, root);
+      return root;
+    }
     if (!asking) buildRequest(card, root);
 
     const links = el('div', 'links');
@@ -408,13 +489,8 @@
     }
     root.append(links);
 
-    const bar = el('div', 'timebar');
-    const fill = el('i');
     const left = Math.max(0, card.timeoutMs - (Date.now() - card.receivedAt));
-    fill.style.setProperty('--start', (left / card.timeoutMs).toFixed(4));
-    fill.style.setProperty('--left', `${left}ms`);
-    bar.append(fill);
-    root.append(bar);
+    root.append(timeBar(left / card.timeoutMs, left));
 
     const outcome = el('div', 'outcome');
     outcome.setAttribute('aria-hidden', 'true');
@@ -481,6 +557,7 @@
     shownId = top.id;
     arm(node, top);
     watchOverflow(node);
+    if (top.changed) fitNames(node, top.changed);
     report();
     api.shown(top.id);
   }
@@ -498,9 +575,10 @@
     cards = next;
     render();
     if (fresh.length && !settings.capture) {
-      chime(fresh.some((c) => c.risk.level === 'danger'));
       const c = fresh[fresh.length - 1];
-      announce(`${c.agentName} wants to ${lowerFirst(c.title)}${c.project ? ` in ${c.project}` : ''}.`);
+      const done = c.kind === 'finished';
+      chime(fresh.some((card) => card.risk.level === 'danger') ? 'danger' : done ? 'finished' : 'request');
+      announce(`${c.agentName} ${done ? '' : 'wants to '}${lowerFirst(c.title)}${c.project ? ` in ${c.project}` : ''}.`);
     }
   }
 
@@ -509,7 +587,25 @@
       pendingState = state;
       return;
     }
-    applyState(state);
+    // A finished card has no outcome to show, so it leaves as soon as it's off the list.
+    const node = stack.querySelector('.card.finished');
+    if (node && !state.cards.some((c) => c.id === node.dataset.id)) leave(node, state);
+    else applyState(state);
+  }
+
+  /** Slides a card out, then shows what's next. */
+  function leave(node, next) {
+    busy = true;
+    clearTimeout(armTimer);
+    node.classList.add('leaving');
+    setTimeout(() => {
+      busy = false;
+      node.remove();
+      shownId = null;
+      const state = pendingState || next;
+      pendingState = null;
+      applyState(state);
+    }, 300);
   }
 
   function onOutcome({ id, outcome, held, hold }) {
@@ -535,17 +631,7 @@
     announce(sub ? `${text}. ${sub}.` : text);
     if (hold) return;
 
-    setTimeout(() => {
-      node.classList.add('leaving');
-      setTimeout(() => {
-        busy = false;
-        node.remove();
-        shownId = null;
-        const state = pendingState || { cards: cards.filter((c) => c.id !== id), settings };
-        pendingState = null;
-        applyState(state);
-      }, 300);
-    }, 720);
+    setTimeout(() => leave(node, { cards: cards.filter((c) => c.id !== id), settings }), 720);
   }
 
   function act(action, picks) {
@@ -556,30 +642,44 @@
     api.decide(shownId, action, picks);
   }
 
+  /** Closes a finished card, or goes to its chat. A click that comes too early wasn't meant for it. */
+  function leaveCard(how) {
+    const node = stack.querySelector('.card.finished');
+    if (busy || !node || node.classList.contains('arming')) return;
+    api[how](node.dataset.id);
+  }
+
   // ---------- sound ----------
 
+  // Frequency and start of each note.
+  const CHIMES = {
+    request: [
+      [880, 0],
+      [1318.5, 0.085],
+    ],
+    danger: [
+      [659.25, 0],
+      [493.88, 0.12],
+    ],
+    finished: [
+      [523.25, 0],
+      [659.25, 0.1],
+      [783.99, 0.2],
+    ],
+  };
   let audio = null;
   let pauseTimer = null;
 
   // A running audio engine keeps using a little CPU even when it's silent, so it's woken for
   // each chime and paused again once the notes have finished.
-  async function chime(urgent) {
+  async function chime(kind) {
     if (!settings.sound) return;
     try {
       audio = audio || new AudioContext();
       clearTimeout(pauseTimer);
       if (audio.state !== 'running') await audio.resume();
       const start = audio.currentTime + 0.01;
-      const notes = urgent
-        ? [
-            [659.25, 0],
-            [493.88, 0.12],
-          ]
-        : [
-            [880, 0],
-            [1318.5, 0.085],
-          ];
-      for (const [freq, at] of notes) {
+      for (const [freq, at] of CHIMES[kind]) {
         const osc = audio.createOscillator();
         const gain = audio.createGain();
         osc.type = 'sine';
@@ -591,7 +691,7 @@
         osc.start(start + at);
         osc.stop(start + at + 0.4);
       }
-      // The last note ends about 0.55 s in.
+      // The last note ends about 0.6 s in.
       pauseTimer = setTimeout(() => audio.suspend().catch(() => {}), 1000);
     } catch {
       /* sound is optional */
@@ -654,6 +754,10 @@
       return;
     }
     const key = event.key.toLowerCase();
+    if (stack.querySelector('.card.finished')) {
+      if (key === 'escape') leaveCard('close');
+      return;
+    }
     if (key === 'y') {
       event.preventDefault();
       act('allow');
@@ -674,5 +778,6 @@
     asking.focus();
   });
   api.onVisible((visible) => document.body.classList.toggle('is-hidden', !visible));
+  api.onAway((away) => document.body.classList.toggle('away', away));
   api.ready();
 })();

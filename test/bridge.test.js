@@ -3,6 +3,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { NodServer } = require('../src/core/server');
@@ -15,9 +16,9 @@ const TOKEN = 'd'.repeat(64);
 let server;
 let nodHome;
 
-function runBridge(input, env = {}) {
+function runBridge(input, env = {}, words = ['codex']) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [HOOK, 'codex'], {
+    const child = spawn(process.execPath, [HOOK, ...words], {
       env: { ...process.env, NOD_HOME: nodHome, ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -70,6 +71,32 @@ test('fails open with no config and with bad input', async () => {
   assert.deepEqual([empty.code, empty.stdout], [0, '']);
   const garbage = await runBridge('not json');
   assert.deepEqual([garbage.code, garbage.stdout], [0, '']);
+});
+
+test('tells Nod that an agent has finished, and never keeps the agent waiting', async (t) => {
+  const finished = [];
+  server.on('finish', (f) => finished.push(f));
+  for (const agent of ['claude', 'codex']) {
+    const res = await runBridge({ hook_event_name: 'Stop', session_id: 'a' }, {}, ['finished', agent]);
+    assert.deepEqual([res.code, res.stdout], [0, '']);
+  }
+  assert.deepEqual(finished.map((f) => f.agent), ['claude', 'codex']);
+  const unknown = await runBridge({ hook_event_name: 'Stop' }, {}, ['finished', 'someone']);
+  assert.deepEqual([unknown.code, unknown.stdout, finished.length], [0, '', 2]);
+
+  const odd = http.createServer((req, res) => {
+    if (req.url === '/v1/finished/codex') res.end('{"decision":"block","reason":"go on"}'); // the others never get an answer
+  });
+  await new Promise((resolve) => odd.listen(0, '127.0.0.1', resolve));
+  t.after(() => odd.close());
+  const home = tempDir();
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port: odd.address().port, token: TOKEN, hookTimeoutSec: 600 }));
+  const start = Date.now();
+  for (const agent of ['claude', 'codex']) {
+    const res = await runBridge({ hook_event_name: 'Stop', session_id: 'a' }, { NOD_HOME: home }, ['finished', agent]);
+    assert.deepEqual([res.code, res.stdout], [0, ''], 'an answer could make the agent go on');
+  }
+  assert.ok(Date.now() - start < 8000, 'less than the ten seconds the agents allow');
 });
 
 let electronBinary = null;

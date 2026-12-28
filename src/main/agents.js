@@ -29,28 +29,35 @@ function nodeOnPath() {
   return node ? { node } : null;
 }
 
-/** The rule check runs before every action, so it uses Node when it's there: that starts faster. */
-const checkRuntime = () => nodeOnPath() || ownRuntime();
+/** Node starts faster, if it's there. That counts for what the agent waits for each time. */
+const fastRuntime = () => nodeOnPath() || ownRuntime();
 
 function codexCommand(script, { node, runAsNode }, args) {
   const short = setup.windowsShortPath;
   return setup.codexCommand({ script: short(script), node: short(node), runAsNode, args });
 }
 
-/** The command Codex runs for each approval. */
-function bridgeCommand() {
+const installBridge = () => setup.installBridge({ source: bridgeSource() });
+
+/** The command Codex runs for each approval, or when it has finished. */
+function bridgeCommand(args) {
   const runtime = (!app.isPackaged && nodeOnPath()) || ownRuntime();
-  return codexCommand(setup.installBridge({ source: bridgeSource() }), runtime);
+  return codexCommand(installBridge(), runtime, args);
 }
 
 /** The command Codex runs before each action. */
 function checkCommand() {
-  return codexCommand(setup.installCheck(), checkRuntime(), `codex ${setup.CODEX_TIMEOUT_SEC}`);
+  return codexCommand(setup.installCheck(), fastRuntime(), `codex ${setup.CODEX_TIMEOUT_SEC}`);
 }
 
 /** The program Claude Code runs before each action. */
 function claudeCheck() {
-  return setup.claudeCheck({ script: setup.installCheck(), ...checkRuntime() });
+  return setup.claudeCheck({ script: setup.installCheck(), ...fastRuntime() });
+}
+
+/** The program Claude Code runs when it has finished. */
+function claudeReport() {
+  return setup.claudeReport({ script: installBridge(), ...fastRuntime() });
 }
 
 function safely(fn, fallback) {
@@ -80,17 +87,27 @@ function coverage(config) {
     .filter((agent) => now.installed[agent] || now[agent] !== 'off')
     .map((agent) => ({
       agent,
-      state: now[agent] === 'on' && !now.checked[agent] ? 'waiting' : now[agent],
+      state: ['on', 'partly'].includes(now[agent]) ? (now.checked[agent] ? 'on' : 'waiting') : now[agent],
       checkedAt: now.checked[agent],
     }));
 }
 
 function installClaude(config) {
-  return setup.installClaude({ port: config.port, token: config.token, timeoutSec: config.hookTimeoutSec, check: claudeCheck() });
+  return setup.installClaude({
+    port: config.port,
+    token: config.token,
+    timeoutSec: config.hookTimeoutSec,
+    check: claudeCheck(),
+    report: claudeReport(),
+  });
 }
 
 function installCodex() {
-  return setup.installCodex({ command: bridgeCommand(), checkCommand: checkCommand() });
+  return setup.installCodex({
+    command: bridgeCommand('codex'),
+    checkCommand: checkCommand(),
+    reportCommand: bridgeCommand('finished codex'),
+  });
 }
 
 /** A menu bar app isn't the active app on macOS, so its dialogs could open behind other windows. */
@@ -125,16 +142,21 @@ function backupNote(result) {
   return result.backup ? `\n\nThe previous version was saved as:\n${result.backup}` : '';
 }
 
+/** What Nod's hooks are for, in the words of the dialogs that ask you about them. */
+const purposes = (agentName, delay) =>
+  `• Permission requests${agentName === 'Claude Code' ? ' and questions' : ''} come up on the card.\n` +
+  '• Your never-allow and always-ask rules are checked before every action, in every mode. ' +
+  `This adds about a ${delay} of a second to each.\n` +
+  `• When ${agentName} is done with something longer, a card tells you.\n\n`;
+
 async function connectClaude(config) {
   const file = setup.claudeSettingsPath();
   const go = await confirm({
     title: 'Connect Claude Code',
     message: `Connect Claude Code to ${brand.name}?`,
     detail:
-      `${brand.name} will add two hooks to:\n${file}\n\n` +
-      '• One brings permission questions to the card.\n' +
-      '• One checks your never-allow and always-ask rules before every action, in every mode. ' +
-      'It adds about a tenth of a second to each.\n\n' +
+      `${brand.name} will add its hooks to:\n${file}\n\n` +
+      purposes('Claude Code', 'tenth') +
       'Your other settings stay as they are, and the file is backed up first. ' +
       `If ${brand.name} isn't running, Claude Code asks you in its own window as usual, and those rules still hold.`,
     ok: 'Connect',
@@ -176,9 +198,9 @@ async function disconnectClaude() {
 
 const CODEX_TRUST =
   'Codex runs a new hook only after you approve it:\n' +
-  '• Codex app: open Settings → Hooks (or the "Review hooks" prompt) and trust both Nod hooks.\n' +
+  '• Codex app: open Settings → Hooks (or the "Review hooks" prompt) and trust the Nod hooks.\n' +
   '• Codex CLI: run /hooks and trust them.\n\n' +
-  'Until then, Codex keeps asking you in its own window, and your rules don\'t apply to it.';
+  'Until then, Codex works as if they weren\'t there: it asks you in its own window, and your rules don\'t apply to it.';
 
 async function connectCodex() {
   const file = setup.codexHooksPath();
@@ -186,10 +208,8 @@ async function connectCodex() {
     title: 'Connect Codex',
     message: `Connect Codex to ${brand.name}?`,
     detail:
-      `${brand.name} will add two hooks to:\n${file}\n\n` +
-      '• One brings permission questions to the card.\n' +
-      '• One checks your never-allow and always-ask rules before every action, in every mode. ' +
-      `It adds about a ${process.platform === 'win32' ? 'third' : 'tenth'} of a second to each.\n\n` +
+      `${brand.name} will add its hooks to:\n${file}\n\n` +
+      purposes('Codex', process.platform === 'win32' ? 'third' : 'tenth') +
       'Other hooks stay as they are, and the file is backed up first. ' +
       'Codex will ask you to approve the new hooks once.',
     ok: 'Connect',
