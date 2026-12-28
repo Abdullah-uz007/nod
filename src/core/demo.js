@@ -53,6 +53,70 @@ function demoPayloads(platform = process.platform) {
       },
     },
     {
+      name: 'claude-question',
+      agent: 'claude',
+      payload: {
+        ...common,
+        tool_name: 'AskUserQuestion',
+        tool_input: {
+          questions: [
+            {
+              question: 'How should people sign in to the admin area?',
+              header: 'Sign-in',
+              multiSelect: false,
+              options: [
+                { label: 'GitHub (Recommended)', description: 'Your team already has accounts, so there is nothing new to remember' },
+                { label: 'Email link', description: 'No passwords, and it works for people outside the team' },
+                { label: 'Passkeys', description: 'The safest option, but everyone has to set one up first' },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
+      name: 'claude-questions',
+      agent: 'claude',
+      payload: {
+        ...common,
+        tool_name: 'AskUserQuestion',
+        tool_input: {
+          questions: [
+            {
+              question: 'Which layout should the new checkout have?',
+              header: 'Layout',
+              multiSelect: false,
+              options: [
+                { label: 'One page (Recommended)', description: 'Everything at a glance, and the least to build' },
+                { label: 'Three steps', description: 'Address, payment and review on their own pages' },
+                { label: 'Pop-up', description: 'Opens over the cart, so nobody leaves the page' },
+              ],
+            },
+            {
+              question: 'Which ways to pay should it offer?',
+              header: 'Payment',
+              multiSelect: true,
+              options: [
+                { label: 'Cards', description: 'Already set up in your Stripe account' },
+                { label: 'Apple Pay', description: 'One tap on iPhones and Macs' },
+                { label: 'PayPal', description: 'Needs a business account' },
+              ],
+            },
+            {
+              question: 'Who should see it first?',
+              header: 'Rollout',
+              multiSelect: false,
+              options: [
+                { label: 'Only the team', description: 'Behind a flag until you turn it on' },
+                { label: '10% of visitors', description: 'Compare it with the old checkout for a week' },
+                { label: 'Everyone', description: 'Replace the old checkout right away' },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    {
       name: 'claude-edit',
       agent: 'claude',
       payload: {

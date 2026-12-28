@@ -41,6 +41,8 @@ Then I added what I needed to actually trust it:
 - **One set of rules for both agents, in every mode.** Things I never want an agent to do, like publishing a package or touching `.env` files or `.ssh`, are blocked in Claude Code and Codex alike, even when they run without asking. Things I always want to see, like a push, bring up the card. Simple commands I trust, like running the tests, skip it.
 - **A history of every answer**, kept on my computer with secrets masked and a tamper check, so I can always see what my agents asked and who said yes.
 
+Later I added Claude's own questions. When Claude Code stops to ask which way to go, I pick an answer on the same card instead of going back to its window.
+
 If Nod isn't running, the agents ask in their own windows, as they always did, and my never-allow rules still hold. I built it with Claude Code's help, and it has been answering that agent's questions ever since.
 
 ### Why it stays personal
@@ -50,10 +52,11 @@ Before polishing Nod for a public launch, I looked at what already exists. There
 ## What it does
 
 - **Shows exactly what's being approved.** The full command with syntax colors, a diff for edits, a preview of new files, or the URL of a web request.
+- **Takes your answer to Claude's questions.** When Claude Code gives you options to choose from, they're on the card: click one, tick several, or write your own. (Codex doesn't pass its questions on.)
 - **Warns in plain words.** Force pushes, recursive deletes, scripts piped from the internet, admin rights, credential files, and changes outside the project are flagged, and Allow waits a moment longer.
 - **One set of rules for every agent, in every mode.** Never-allow rules block an action and always-ask rules bring it to you, even in Claude Code's Auto mode and Codex's Full access. Allow rules skip the card for simple commands, but never for anything Nod flags.
 - **Keeps a history you can trust.** Every request and who answered it, on your computer, with secrets masked and each entry chained to the one before, so edits show. Export it as CSV or JSON.
-- **Stays out of the way.** The card never takes keyboard focus, so typing in your editor can't approve anything. Several requests queue up with a counter.
+- **Stays out of the way.** The card never takes the keyboard by itself, so typing in your editor can't approve anything. After your answer, you just type on where you were. Several requests queue up with a counter.
 - **Hands back when it can't answer.** If Nod is closed, paused or crashes, or nobody answers, the agent shows its own prompt as if Nod weren't installed. A failure never answers yes, and your never-allow rules hold either way.
 - **Stays local.** A loopback-only server with a secret token. No accounts, no telemetry, no network calls, and it works the same with any login, API keys included.
 - **Is small enough to read.** No framework, no build step, and no runtime dependencies besides Electron.
@@ -86,7 +89,15 @@ Before polishing Nod for a public launch, I looked at what already exists. There
     <td align="center">MCP tools in plain language</td>
   </tr>
   <tr>
-    <td><img src="docs/images/history-dark.png" alt="The History & rules window: a list of requests from Claude Code and Codex, each with who answered it, such as Blocked by rule, Allowed by rule, Allowed by you or Denied, under a line saying the tamper check passed."></td>
+    <td><img src="docs/images/claude-question-dark.png" alt="Claude Code asks how people should sign in to the admin area. The card lists three options, each with a short explanation, and a field for something else."></td>
+    <td><img src="docs/images/claude-questions-light.png" alt="Claude Code asks three questions, shown as tabs. The first is answered. The second takes more than one answer, and two are ticked."></td>
+  </tr>
+  <tr>
+    <td align="center">Claude's questions: one click answers</td>
+    <td align="center">Several questions, or several answers</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/history-dark.png" alt="The History & rules window: a list of requests from Claude Code and Codex, each with its answer and who gave it, such as Allowed by rule, or Allowed, Answered or Denied by you, under a line saying the tamper check passed."></td>
     <td><img src="docs/images/rules-dark.png" alt="The Rules tab: a line saying your rules are checked before every action in Claude Code and Codex, a form to add a Never allow, Always ask or Always allow rule, and the list of rules, such as never allow npm publish* and always ask git push*."></td>
   </tr>
   <tr>
@@ -209,11 +220,14 @@ Each hook also has a `statusMessage`, the text the agent shows while it waits. S
 | Allow | Click **Allow**, or press `Ctrl+Alt+Y` (`⌥⌘Y` on macOS) |
 | Deny | Click **Deny**, or press `Ctrl+Alt+N` (`⌥⌘N` on macOS). The agent is told you said no, and tries another way. |
 | Always allow | Saves a rule so the agent won't ask again: on a Claude Code card, the rule Claude Code suggested (such as `Bash(npm install:*)`); on a Codex card, a Nod rule for that command. |
+| Answer a question from Claude Code | Click an option, or write your own answer. With several questions, several answers or previews to compare, choose first and then press **Send**. |
 | Answer in the agent | Click **Answer in Claude Code** or **Answer in Codex**. The agent's own prompt takes over. |
 | Take a break | Tray → **Pause**. Agents ask you directly until you resume. Your never-allow rules still hold. |
 | Review answers and set rules | Tray → **History & rules…** |
 
-When the card has focus, `Y` and `N` work too. The shortcuts are only active while a card is waiting. If you don't answer within 10 minutes, the agent takes the question back and asks you itself. The one exception is an action that Codex is holding because of an always-ask rule: without your yes, it doesn't run.
+Once you've clicked on a card, `Y` and `N` work too. The shortcuts are only active while a card is waiting. If you don't answer within 10 minutes, the agent takes the question back and asks you itself. The one exception is an action that Codex is holding because of an always-ask rule: without your yes, it doesn't run.
+
+On a question, `Ctrl+Alt+Y` hands the card the keyboard: the numbers and arrow keys choose, `Enter` goes on. `Ctrl+Alt+N` passes the question back to Claude Code. Rules never answer questions, so they always come to you. Two things stay in Claude Code's own window: its plans, and the rare question the card can't show in full.
 
 ## Rules
 
@@ -264,7 +278,7 @@ Rules judge what an agent says it's about to do. They're a guard, not a sandbox,
 
 ## History
 
-Every request is recorded on your computer in `~/.nod/history.jsonl`: when, which agent and project, what it asked, how risky it was, and who answered (you, a rule, the agent's own prompt, or the timeout). Values that look like secrets, such as API keys, tokens and passwords, are masked before anything is written. Each entry carries a fingerprint of the one before it, so an entry edited or removed outside Nod shows up as a failed tamper check. Open it from **History & rules** to search it, export it as CSV or JSON, clear it, or turn it off. It keeps the latest 5,000 entries.
+Every request is recorded on your computer in `~/.nod/history.jsonl`: when, which agent and project, what it asked, how risky it was, and who answered (you, a rule, the agent's own prompt, or the timeout). For a question, it keeps your answer too. Values that look like secrets, such as API keys, tokens and passwords, are masked before anything is written. Each entry carries a fingerprint of the one before it, so an entry edited or removed outside Nod shows up as a failed tamper check. Open it from **History & rules** to search it, export it as CSV or JSON, clear it, or turn it off. It keeps the latest 5,000 entries.
 
 ## Settings
 
@@ -292,7 +306,7 @@ flowchart LR
   end
 ```
 
-Both agents have a `PermissionRequest` hook that runs right before they would ask you something. Nod's hook sends the request to a small server inside the app, which keeps the connection open while the card is up. **Your answer becomes the hook's response.** If anything goes wrong (Nod is closed, paused, crashes, or you don't answer), the agent shows its own prompt as if Nod weren't there.
+Both agents have a `PermissionRequest` hook that runs right before they would ask you something. Nod's hook sends the request to a small server inside the app, which keeps the connection open while the card is up. **Your answer becomes the hook's response**, also when Claude Code asks you to choose. If anything goes wrong (Nod is closed, paused, crashes, or you don't answer), the agent shows its own prompt as if Nod weren't there.
 
 They also have a `PreToolUse` hook that runs before every action, asked about or not. That's where your never-allow and always-ask rules are checked, by a script that doesn't need Nod to be running. It never says yes: it blocks, asks, or stays out of the way.
 
@@ -365,7 +379,7 @@ Nod follows your system's reduce-motion setting. On Windows, turn on <b>Settings
 <details>
 <summary><b>Does Nod see my code?</b></summary>
 <br>
-It sees only what the agent reports about an action, such as the command or the edit, and only on your machine. While a Claude Code card is up, it also follows the end of that chat's transcript file, to notice when you answer in Claude Code instead. It keeps nothing from it. Nothing is sent anywhere.
+It sees only what the agent reports, such as the command, the edit or the question it asks you, and only on your machine. While a Claude Code card is up, it also follows the end of that chat's transcript file, to notice when you answer in Claude Code instead. It keeps nothing from it. Nothing is sent anywhere.
 </details>
 
 ## Develop

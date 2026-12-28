@@ -450,6 +450,16 @@ input[type='search'] {
   text-overflow: ellipsis;
 }
 
+/* A question and your answer: words, with a line for each question. */
+.subject.words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  font-size: 13px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .reasons {
   margin-top: 3px;
   color: var(--text-3);

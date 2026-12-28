@@ -3,7 +3,7 @@
 // Builds the exact JSON each agent expects back from its hooks. From PermissionRequest, null
 // means "no decision": the agent shows its own prompt instead.
 
-const ACTIONS = Object.freeze(['allow', 'always', 'deny', 'defer']);
+const ACTIONS = Object.freeze(['allow', 'always', 'deny', 'answer', 'defer']);
 
 const DENY_MESSAGE =
   "The user denied this request from Nod. Don't retry the same action. Try a different approach, or ask the user what they'd like to do.";
@@ -14,10 +14,10 @@ function decision(fields) {
 
 /**
  * @param {'claude'|'codex'} agent
- * @param {'allow'|'always'|'deny'|'defer'} action
- * @param {{ suggestion?: object, message?: string }} [options]
+ * @param {'allow'|'always'|'deny'|'answer'|'defer'} action
+ * @param {{ suggestion?: object, message?: string, input?: object }} [options]
  */
-function buildResponse(agent, action, { suggestion = null, message = null } = {}) {
+function buildResponse(agent, action, { suggestion = null, message = null, input = null } = {}) {
   switch (action) {
     case 'allow':
       return decision({ behavior: 'allow' });
@@ -27,6 +27,9 @@ function buildResponse(agent, action, { suggestion = null, message = null } = {}
       return decision({ behavior: 'allow' });
     case 'deny':
       return decision({ behavior: 'deny', message: message || DENY_MESSAGE });
+    case 'answer':
+      // Claude Code reads your answers from the question's own input.
+      return decision({ behavior: 'allow', updatedInput: input });
     case 'defer':
       return null;
     default:

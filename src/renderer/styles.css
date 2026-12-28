@@ -438,19 +438,19 @@ body.from-top .card.entering {
   mask-image: linear-gradient(to bottom, #000 78%, transparent);
 }
 
-.scroll::-webkit-scrollbar {
+:is(.scroll, .questions, .sketch, textarea)::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-.scroll::-webkit-scrollbar-thumb {
+:is(.scroll, .questions, .sketch, textarea)::-webkit-scrollbar-thumb {
   background: var(--line-strong);
   border-radius: 8px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
-.scroll::-webkit-scrollbar-track {
+:is(.scroll, .questions, .sketch, textarea)::-webkit-scrollbar-track {
   background: transparent;
 }
 
@@ -712,6 +712,291 @@ body.from-top .card.entering {
   color: var(--text-2);
 }
 
+/* ---------- questions ---------- */
+
+/* If the names don't fit, only the longest ones get cut. */
+.tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, max-content);
+  gap: 4px;
+  padding: 11px 16px 0;
+}
+
+.tabs:has(> :nth-child(4)) {
+  gap: 0;
+  margin: 0 -4px;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.tab span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab[aria-selected='true'] {
+  background: var(--chip-hover);
+  color: var(--text);
+}
+
+.tabs:has(> :nth-child(4)) .tab {
+  gap: 4px;
+  padding: 0 7px 0 5px;
+  font-size: 11px;
+}
+
+/* A dot becomes a check mark of the same width, so the tabs stay where they are. */
+.tab::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 3px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.tab .icon {
+  color: var(--ok);
+}
+
+.tab.answered::before,
+.tab:not(.answered) .icon {
+  display: none;
+}
+
+/* All questions lie on top of each other, so the card is as tall as the tallest one and keeps
+   its size while you go through them. */
+.questions {
+  display: grid;
+  max-height: calc(var(--room, 900px) - 210px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The scrollbar takes its place from the margin, so the options stay in line with the rest. */
+.questions.overflowing {
+  padding-right: 8px;
+}
+
+.questions.overflowing:not(.at-end) {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}
+
+.question {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.question[inert] {
+  visibility: hidden;
+}
+
+.asks .title {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.title-row.long .title {
+  font-size: 13.5px;
+  font-weight: 550;
+  line-height: 19px;
+  letter-spacing: 0;
+  text-wrap: pretty;
+}
+
+.asks :is(.title, .option-label, .option-about) code {
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--chip);
+  font: 0.92em var(--mono);
+}
+
+.options {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 12px 10px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--chip);
+  box-shadow: inset 0 0 0 1px var(--line);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 240ms ease;
+}
+
+.option:hover {
+  background: var(--chip-hover);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.option[aria-checked='true'],
+.own.chosen {
+  background: var(--chip-hover);
+  box-shadow: inset 0 0 0 1.5px var(--text-2);
+}
+
+.option:focus-visible,
+.keys .option:focus,
+.own:focus-within {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.card.arming .option {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.option-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  overflow-wrap: anywhere;
+}
+
+.option-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.option-label .tag {
+  margin-left: 7px;
+}
+
+.option-about {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-2);
+}
+
+.option .kbd {
+  line-height: 18px;
+  opacity: 0;
+}
+
+.keys .option .kbd {
+  opacity: 0.5;
+}
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+
+[role='group'] .mark {
+  border-radius: 5px;
+}
+
+:is([aria-checked='true'], .chosen) > .mark {
+  background: var(--primary);
+  box-shadow: none;
+}
+
+:is([aria-checked='true'], .chosen) > .mark::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--on-primary);
+}
+
+[role='group'] :is([aria-checked='true'], .chosen) > .mark::after {
+  width: 8px;
+  height: 4px;
+  margin-top: -3px;
+  border: solid var(--on-primary);
+  border-width: 0 0 2px 2px;
+  border-radius: 0;
+  background: none;
+  transform: rotate(-45deg);
+}
+
+.own {
+  cursor: text;
+}
+
+.own textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 90px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font: 13px/18px var(--font);
+  field-sizing: content;
+  user-select: text;
+}
+
+/* Your own words wait here, unused, while another option is chosen. */
+.own textarea::placeholder,
+.own:not(.chosen) textarea {
+  color: var(--text-2);
+}
+
+.sketch {
+  min-height: calc(var(--lines) * 1lh + 21px);
+  max-height: 172px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre;
+  color: var(--text);
+  user-select: text;
+  cursor: text;
+}
+
+.sketch.missing {
+  font-family: var(--font);
+  color: var(--text-2);
+  white-space: normal;
+}
+
 /* ---------- actions ---------- */
 
 .actions {
@@ -719,6 +1004,10 @@ body.from-top .card.entering {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   padding: 14px 16px 0;
+}
+
+.actions.single {
+  grid-template-columns: 1fr;
 }
 
 button {
@@ -749,7 +1038,27 @@ button {
   transform: scale(0.975);
 }
 
+.btn:disabled {
+  opacity: 0.4;
+  transform: none;
+  cursor: default;
+}
+
+.btn[hidden] {
+  display: none;
+}
+
+.btn-small {
+  align-self: flex-end;
+  height: 26px;
+  margin: -4px -6px -4px 0;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
 .btn:focus-visible,
+.tab:focus-visible,
 .link:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -981,6 +1290,11 @@ button {
   font-size: 12px;
   line-height: 17px;
   color: var(--text-2);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
 }
 
 /* ---------- screenshots ---------- */
@@ -1007,10 +1321,6 @@ body.capture .card.entering {
   animation: none;
 }
 
-/* ---------- preferences ---------- */
-
-/* Reduced motion: no sliding, scaling, pulsing or drawing. Fades and progress bars stay,
-   because they carry meaning and don't move anything across the screen. */
 /* ---------- rule decisions ---------- */
 
 .toasts {
@@ -1136,6 +1446,10 @@ body.is-hidden .toast {
     'calt' 0;
 }
 
+/* ---------- preferences ---------- */
+
+/* Reduced motion: no sliding, scaling, pulsing or drawing. Fades and progress bars stay,
+   because they carry meaning and don't move anything across the screen. */
 @media (prefers-reduced-motion: reduce) {
   .toast {
     animation-name: fade-in;
@@ -1184,8 +1498,15 @@ body.is-hidden .toast {
     border: 1px solid CanvasText;
   }
   .btn,
+  .option,
+  .tab,
   .detail,
   .risk {
     border: 1px solid ButtonText;
+  }
+  .option[aria-checked='true'],
+  .own.chosen,
+  .tab[aria-selected='true'] {
+    border: 2px solid Highlight;
   }
 }

@@ -54,9 +54,24 @@ test('claude Edit becomes a diff relative to the project', () => {
   assert.equal(file.removed, 1);
 });
 
-test('conversational tools pass straight through', () => {
+test("Claude's questions become a card of their own kind", () => {
+  const [one, three] = ['claude-question', 'claude-questions'].map((name) => {
+    const { payload } = demoPayloads('linux').find((demo) => demo.name === name);
+    return { asked: payload.tool_input.questions, card: normalize('claude', payload) };
+  });
+  assert.equal(one.card.kind, 'question');
+  assert.equal(one.card.title, 'Ask a question');
+  assert.equal(three.card.title, 'Ask 3 questions');
+  assert.deepEqual(three.card.questions.map((q) => q.question), three.asked.map((q) => q.question));
+  assert.equal(one.card.risk.level, 'none');
+  assert.equal(one.card.detail, null);
+  assert.equal(one.card.alwaysAllow, null);
+});
+
+test('plans, and questions the card could not show, stay with the agent', () => {
   assert.equal(normalize('claude', { ...base, tool_name: 'AskUserQuestion', tool_input: {} }), null);
   assert.equal(normalize('claude', { ...base, tool_name: 'ExitPlanMode', tool_input: { plan: 'x' } }), null);
+  assert.equal(normalize('codex', { ...base, tool_name: 'request_user_input', tool_input: { questions: [] } }), null);
 });
 
 test('MCP tools get a readable title', () => {

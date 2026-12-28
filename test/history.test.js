@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { normalize } = require('../src/core/normalize');
 const { History, redact, toCSV, csvCell } = require('../src/core/history');
+const { demoPayloads } = require('../src/core/demo');
 const { tempDir } = require('./helpers');
 
 const card = (command, agent = 'codex') =>
@@ -63,6 +64,20 @@ test('secrets are masked before anything is written', () => {
     assert.equal(written.includes(secret), false, `${secret} leaked`);
   }
   assert.match(written, /github\.com\/acme\/app\.git/, 'the rest of the command stays readable');
+});
+
+test('a question is kept with its answer, once you gave one', () => {
+  const { history } = store();
+  const { payload } = demoPayloads('linux').find((demo) => demo.name === 'claude-questions');
+  const questions = normalize('claude', payload);
+  const [first, second, third] = questions.questions.map((q) => q.question);
+  history.record({ card: questions, outcome: 'elsewhere', by: 'agent' });
+  history.record({ card: questions, outcome: 'answered', by: 'you', answers: { [first]: 'One page', [second]: 'Cards, PayPal', [third]: 'token: hunter2secret' } });
+  const [answered, elsewhere] = history.list();
+  assert.equal(elsewhere.subject, [first, second, third].join('\n'));
+  assert.equal(answered.outcome, 'answered');
+  assert.equal(answered.subject, `${first} → One page\n${second} → Cards, PayPal\n${third} → token: •••`);
+  assert.equal(history.verify().ok, true);
 });
 
 test('masking keeps ordinary commands as they are', () => {

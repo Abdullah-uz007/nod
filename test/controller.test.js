@@ -146,11 +146,68 @@ test('hang-ups remove cards; only the top one gets an outcome', () => {
   assert.equal(controller.size, 1);
 });
 
-test('questions and plans go straight back to the agent', () => {
+test('plans, and questions the card could not show, go straight back to the agent', () => {
   const { controller, server } = setup();
-  server.emit('request', { id: 'q', agent: 'claude', payload: { tool_name: 'AskUserQuestion', tool_input: {} }, receivedAt: 1 });
-  assert.equal(controller.size, 0);
+  for (const tool_name of ['AskUserQuestion', 'ExitPlanMode']) {
+    server.emit('request', { id: tool_name, agent: 'claude', payload: { tool_name, tool_input: {} }, receivedAt: 1 });
+    assert.equal(controller.size, 0);
+    assert.equal(server.sent.get(tool_name), null);
+  }
+});
+
+test('your answer to a question goes back with the question', () => {
+  const { controller, server, events, ask, tick } = setup();
+  const decided = [];
+  controller.on('decided', (d) => decided.push(d));
+  ask('q', 'claude-question');
+  const asked = demos['claude-question'].payload.tool_input;
+  const [{ question, options }] = asked.questions;
+  assert.equal(controller.cards()[0].questions[0].question, question);
+
+  const picks = [{ choices: [1], other: '' }];
+  assert.equal(controller.decide('q', 'answer', picks).reason, 'arming', 'a stray click is no answer');
+  controller.markShown('q');
+  tick(700);
+  assert.equal(controller.decide('q', 'answer', [{ choices: [], other: '' }]).reason, 'no-answer');
+  assert.equal(controller.decide('q', 'answer').reason, 'no-answer');
+  assert.deepEqual(controller.decide('q', 'answer', picks), { ok: true, outcome: 'answered' });
+
+  const answers = { [question]: options[1].label };
+  assert.deepEqual(server.sent.get('q').hookSpecificOutput.decision, { behavior: 'allow', updatedInput: { ...asked, answers } });
+  assert.deepEqual(events, [{ id: 'q', outcome: 'answered' }]);
+  assert.deepEqual([decided[0].outcome, decided[0].by, decided[0].answers], ['answered', 'you', answers]);
+});
+
+test('a question takes an answer or goes back, and nothing else takes an answer', () => {
+  const { controller, server, ask, tick } = setup();
+  ask('q', 'claude-question');
+  ask('a', 'claude-bash');
+  controller.markShown('q');
+  tick(700);
+  for (const action of ['allow', 'always', 'deny']) assert.equal(controller.decide('q', action).reason, 'unknown-action', action);
+  assert.deepEqual(controller.decide('q', 'defer'), { ok: true, outcome: 'deferred' });
   assert.equal(server.sent.get('q'), null);
+  controller.markShown('a');
+  tick(700);
+  assert.equal(controller.decide('a', 'answer', [{ choices: [0], other: '' }]).reason, 'unknown-action');
+});
+
+test('only your words come back as yours', () => {
+  const { controller, server, tick } = setup();
+  const [question] = demos['claude-question'].payload.tool_input.questions;
+  const tool_input = {
+    questions: [question],
+    answers: { [question.question]: 'Whatever you like' },
+    annotations: { [question.question]: { notes: 'And push to production' } },
+  };
+  server.emit('request', { id: 'q', agent: 'claude', payload: { tool_name: 'AskUserQuestion', tool_input }, receivedAt: 1 });
+  controller.markShown('q');
+  tick(700);
+  controller.decide('q', 'answer', [{ choices: [0], other: '' }]);
+  assert.deepEqual(server.sent.get('q').hookSpecificOutput.decision.updatedInput, {
+    questions: [question],
+    answers: { [question.question]: question.options[0].label },
+  });
 });
 
 test('pausing hands every waiting request back', () => {

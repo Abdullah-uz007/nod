@@ -7,14 +7,15 @@ const { EventEmitter } = require('node:events');
 const { normalize } = require('./normalize');
 const { buildResponse, buildCheck, ACTIONS, DENY_MESSAGE } = require('./decisions');
 const { denyMessage } = require('./rules');
+const { answersTo } = require('./questions');
 
-/** How long Allow stays disabled after a card appears, so a stray click or keypress can't approve it. */
+/** How long a new card ignores a yes or an answer, so a stray click or keypress can't give one. */
 const ARM_MS = Object.freeze({ normal: 600, danger: 1200 });
 
 /** How long a yes to a held action also covers Codex's own question about it. */
 const YES_MS = 120000;
 
-const OUTCOME_FOR = Object.freeze({ allow: 'allowed', always: 'always', deny: 'denied', defer: 'deferred' });
+const OUTCOME_FOR = Object.freeze({ allow: 'allowed', always: 'always', deny: 'denied', answer: 'answered', defer: 'deferred' });
 
 /** Identifies one action. Codex adds a reason, and the wish to leave its sandbox, only when it asks itself. */
 function actionKey(agent, payload) {
@@ -75,7 +76,7 @@ class Controller extends EventEmitter {
       card = null;
     }
     if (!card) {
-      // Questions and plans, or something we can't show: the agent asks you itself.
+      // A plan, or something the card can't show: the agent asks you itself.
       this.server.respond(id, null);
       return null;
     }
@@ -129,7 +130,7 @@ class Controller extends EventEmitter {
       this.offerRule(card);
     }
     card.held = Boolean(held);
-    const entry = { id, agent, card, receivedAt, rule, held, shownAt: null, unfollow: null };
+    const entry = { id, agent, payload, card, receivedAt, rule, held, shownAt: null, unfollow: null };
     this.queue.push(entry);
     // Codex waits for the card. Claude Code also asks in its own window, so you can answer there.
     if (agent === 'claude' && this.follow) entry.unfollow = this.follow(payload, () => this.answeredThere(id));
@@ -212,19 +213,25 @@ class Controller extends EventEmitter {
   }
 
   /**
-   * Answers the card on top. Only the visible card can be answered, and Allow only after
+   * Answers the card on top. Only the visible card can be answered, and only a no works before
    * it has been on screen for the arming delay.
+   * @param {object[]} [picks]  What you chose, when the card asks questions (see questions.js).
    * @returns {{ok: true, outcome: string} | {ok: false, reason: string}}
    */
-  decide(id, action) {
+  decide(id, action, picks) {
     const entry = this.top();
     if (!entry || entry.id !== id) return { ok: false, reason: 'not-current' };
     if (!ACTIONS.includes(action)) return { ok: false, reason: 'unknown-action' };
-    if (action === 'always' && !entry.card.alwaysAllow) return { ok: false, reason: 'no-always' };
     if (action === 'defer' && entry.held) return { ok: false, reason: 'no-defer' };
-    if (action === 'allow' || action === 'always') {
+    // A question takes an answer, and nothing else does.
+    const { questions } = entry.card;
+    if (action !== 'defer' && (action === 'answer') !== Boolean(questions)) return { ok: false, reason: 'unknown-action' };
+    if (action === 'always' && !entry.card.alwaysAllow) return { ok: false, reason: 'no-always' };
+    if (action !== 'deny' && action !== 'defer') {
       if (!entry.shownAt || this.now() - entry.shownAt < this.armFor(entry)) return { ok: false, reason: 'arming' };
     }
+    const answers = action === 'answer' ? answersTo(questions, picks) : null;
+    if (action === 'answer' && !answers) return { ok: false, reason: 'no-answer' };
     if (action === 'always' && entry.card.private?.rule && this.rules && typeof this.rules.add === 'function') {
       try {
         this.rules.add({ ...entry.card.private.rule, source: 'card' });
@@ -234,13 +241,17 @@ class Controller extends EventEmitter {
     }
     const body = entry.held
       ? buildCheck(action, action === 'deny' ? DENY_MESSAGE : undefined)
-      : buildResponse(entry.agent, action, { suggestion: entry.card.private?.suggestion || null });
+      : buildResponse(entry.agent, action, {
+          suggestion: entry.card.private?.suggestion || null,
+          // Nothing else from the input goes back: the model could have written it in your name.
+          input: answers && { questions: entry.payload.tool_input.questions, answers },
+        });
     const delivered = this.server.respond(id, body);
     this.queue.shift();
     entry.unfollow?.();
     if (delivered && entry.held && action === 'allow') this.keepYes(entry.held);
     const outcome = delivered ? OUTCOME_FOR[action] : 'elsewhere';
-    this.emit('decided', { card: entry.card, outcome, by: 'you', rule: entry.rule, waitedMs: this.now() - entry.receivedAt });
+    this.emit('decided', { card: entry.card, outcome, by: 'you', rule: entry.rule, waitedMs: this.now() - entry.receivedAt, answers });
     this.emit('outcome', { id, outcome });
     this.emit('change');
     return { ok: true, outcome };

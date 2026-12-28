@@ -14,6 +14,7 @@ const { saveConfig } = require('../src/core/config');
 const { NodServer } = require('../src/core/server');
 const { Controller } = require('../src/core/controller');
 const { RuleStore } = require('../src/core/rules');
+const { demoPayloads } = require('../src/core/demo');
 
 const TOKEN = 'b'.repeat(64);
 let shared;
@@ -116,8 +117,15 @@ test('it stays quiet about everything else, and never says "allow"', async () =>
   for (const command of ['npm test', 'ls', 'git commit -m "npm publish later"']) {
     assert.equal((await run(shared.script, ['claude'], action(command))).answer, null, command);
   }
-  const questions = await run(shared.script, ['claude'], action('', { tool_name: 'AskUserQuestion', tool_input: { questions: [] } }));
-  assert.equal(questions.answer, null);
+});
+
+test('rules are about actions: a question always comes to you', async () => {
+  const everything = { action: 'deny', agent: 'any', kind: 'any', pattern: '*', project: null };
+  const question = demoPayloads('linux').find((demo) => demo.name === 'claude-question').payload;
+  for (const where of [shared, home([everything]), home(null, { raw: '[' })]) {
+    const result = await run(where.script, ['claude'], action('', { tool_name: question.tool_name, tool_input: question.tool_input }));
+    assert.deepEqual([result.code, result.answer], [0, null]);
+  }
 });
 
 test('without rules that stop or ask, it does nothing', async () => {

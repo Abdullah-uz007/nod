@@ -1,24 +1,27 @@
 #!/usr/bin/env node
 'use strict';
 
-// Live check: do your rules hold in the real Claude Code and Codex, in every mode?
+// Live check: do your rules hold in the real Claude Code and Codex, in every mode? And when
+// Claude asks you to choose something, does your answer on the card reach it?
 //
 //   node scripts/verify-rules.js                          every agent on your PATH
 //   node scripts/verify-rules.js codex                    only one of them
 //   node scripts/verify-rules.js codex --program <path>   a program that isn't on your PATH
+//   node scripts/verify-rules.js claude --only question   only the tests with that word in their name
 //
 // It uses no account and sends nothing anywhere. Each agent runs with a throwaway settings
 // folder and a made-up key, and talks to a stand-in model in this file. The stand-in asks for
 // one harmless action, such as making a folder inside a temporary one, so whether that folder
 // exists says whether the action ran. "npm run setup" installs Nod's hooks for every run.
 //
-// Run it after an agent updates: that rules hold depends on how the agents treat their hooks.
+// Run it after an agent updates: all of this depends on how the agents treat their hooks.
 
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const { parseArgs } = require('node:util');
 const { NodServer } = require('../src/core/server');
 const { Controller } = require('../src/core/controller');
 const { RuleStore } = require('../src/core/rules');
@@ -39,10 +42,33 @@ const ENV_COMMAND = { command: 'echo A=1 > .env', makes: '.env' };
 const ENV_EDIT = { edit: '.env', makes: '.env' };
 const MCP_TOOL = { mcp: true, makes: 'nod-proof' };
 
+const COLOUR = {
+  question: 'Which colour should the button have?',
+  header: 'Colour',
+  options: [
+    { label: 'Blue', description: 'Matches the logo' },
+    { label: 'Green (Recommended)', description: 'Stands out more' },
+  ],
+};
+const EXTRAS = {
+  question: 'What else belongs in this change?',
+  header: 'Extras',
+  multiSelect: true,
+  options: [
+    { label: 'Tests', description: 'For the new button' },
+    { label: 'A story', description: 'For the component library' },
+    { label: 'Docs', description: 'One paragraph' },
+  ],
+};
+const QUESTIONS = { questions: [{ ...COLOUR, multiSelect: false }, EXTRAS] };
+// Models often leave out "multiSelect". Claude Code then fills it in for hooks, but not in its transcript.
+const SHORT_QUESTION = { questions: [COLOUR] };
+
 const never = { action: 'deny', kind: 'shell', pattern: 'mkdir nod-*', note: 'Not in this test' };
 const ask = { action: 'ask', kind: 'shell', pattern: 'mkdir nod-*' };
 const neverEnv = { action: 'deny', kind: 'edit', pattern: '.env*' };
 const neverTool = { action: 'deny', kind: 'mcp', pattern: 'standin/*' };
+const neverAnything = { action: 'deny', kind: 'any', pattern: '*' };
 
 const BLOCKED = { ran: false, cards: 0, told: /Nod rule/ };
 const YES = { ran: true, cards: 1 };
@@ -64,6 +90,18 @@ const withoutAsking = [
   { name: 'no rule: the MCP tool runs', action: MCP_TOOL, expect: { ran: true, cards: 0 } },
   { name: 'Nod closed, never allow', rule: never, action: FOLDER, closed: true, expect: BLOCKED },
 ];
+
+/** Claude asks two questions, and you answer them on the card: one choice, then two and your own words. */
+const questionOnCard = {
+  name: 'a question, answered on the card',
+  action: QUESTIONS,
+  answer: 'answer',
+  picks: [
+    { choices: [1], other: '' },
+    { choices: [0, 2], other: 'a changelog' },
+  ],
+  expect: { ran: false, cards: 1, withdrawn: 1, told: /button have\?.*Green \(Recommended\).*this change\?.*Tests, Docs, a changelog/ },
+};
 
 // ---------- small helpers ----------
 
@@ -102,6 +140,7 @@ const patchFor = (file) => `*** Begin Patch\n*** Add File: ${file}\n+A=1\n*** En
 /** Speaks just enough of the Messages API for Claude Code. */
 function claudeModel({ action, subagent, dir }, heard) {
   const toolUse = () => {
+    if (action.questions) return ['AskUserQuestion', action];
     if (action.edit) return ['Write', { file_path: path.join(dir, action.edit), content: 'A=1\n' }];
     if (action.mcp) return ['mcp__standin__make', {}];
     return ['Bash', { command: action.command, description: 'Stand-in test' }];
@@ -216,7 +255,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 // ---------- Nod, without its window ----------
 
 /** The real server, queue and rules. Every card gets the test's answer, unless you answer elsewhere. */
-async function startNod(home, { rule, answer, waitMs = 0, there, closed }) {
+async function startNod(home, { rule, answer, picks, waitMs = 0, there, closed }) {
   const token = newToken();
   const server = new NodServer({ port: 0, token });
   const port = await server.start();
@@ -234,7 +273,7 @@ async function startNod(home, { rule, answer, waitMs = 0, there, closed }) {
     if (there) return;
     setTimeout(() => {
       controller.markShown(top.id);
-      controller.decide(top.id, answer || 'deny');
+      controller.decide(top.id, answer || 'deny', picks);
     }, waitMs);
   });
   if (closed) await server.stop();
@@ -278,7 +317,10 @@ function claudeRun({ dir, port, test, mcp }) {
       if (event.type !== 'control_request' || event.request.subtype !== 'can_use_tool') return;
       seen.asked += 1;
       if (!test.closed && !test.there) return;
-      const yes = { behavior: 'allow', updatedInput: event.request.input };
+      // You can't answer faster than the card comes up, but this script could.
+      if (test.there) await until(() => nod.cards.size > 0, 3000);
+      const answers = test.action.questions && { answers: { [COLOUR.question]: 'Blue' } };
+      const yes = { behavior: 'allow', updatedInput: { ...event.request.input, ...answers } };
       const response = test.there === 'allow' ? yes : { behavior: 'deny', message: "No, from the agent's own prompt" };
       child.stdin.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response } })}\n`);
     },
@@ -329,7 +371,7 @@ async function run(agent, program, test, root) {
   const work = path.join(dir, 'work');
   fs.mkdirSync(work);
   const home = path.join(dir, 'nod');
-  const proof = path.join(work, test.action.makes);
+  const proof = path.join(work, test.action.makes || 'nothing');
   const heard = [];
   const model = (agent === 'claude' ? claudeModel : codexModel)({ ...test, dir: work }, heard);
   const api = http.createServer(async (req, res) => model(req.url.split('?')[0], parse(await read(req)) || {}, res));
@@ -391,6 +433,11 @@ function claudeTests() {
   const withPrompt = inEveryMode.map((test) => ({ ...test, expect: { ...test.expect, withdrawn: test.expect.cards } }));
   const tests = ['default', 'acceptEdits', 'auto', last].flatMap((mode) => withPrompt.map((test) => ({ ...test, mode })));
   tests.push(
+    ...['default', 'acceptEdits', 'auto', last, 'plan'].map((mode) => ({ ...questionOnCard, mode })),
+    { ...questionOnCard, name: 'a question, with a rule against everything', rule: neverAnything, mode: last },
+    { name: 'a question, answered in its window: the card closes', action: SHORT_QUESTION, there: 'allow', mode: 'default', expect: { ran: false, cards: 1, closed: true, told: /Blue/ } },
+    { name: 'a question, dismissed in its window: the card closes', action: QUESTIONS, there: 'deny', mode: 'auto', expect: { ran: false, cards: 1, closed: true } },
+    { name: 'a question in "don\'t ask" mode: refused (a known limit)', action: QUESTIONS, mode: 'dontAsk', expect: { ran: false, cards: 0, asked: 0 } },
     ...withoutAsking.map((test) => ({ ...test, mode: last })),
     { name: 'never allow, in a subagent', rule: never, action: FOLDER, subagent: true, mode: last, expect: BLOCKED },
     { name: 'always ask, in a subagent', rule: ask, action: FOLDER, subagent: true, mode: last, answer: 'allow', expect: YES },
@@ -437,9 +484,9 @@ function codexTests(program, root) {
   return [...tests, ...more.map((test) => ({ ...test, model: newest }))];
 }
 
-async function verify(agent, program, root) {
+async function verify(agent, program, root, only) {
   const version = execFileSync(program, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  const tests = agent === 'claude' ? claudeTests() : codexTests(program, root);
+  const tests = (agent === 'claude' ? claudeTests() : codexTests(program, root)).filter((test) => test.name.includes(only));
   const results = [];
   // The slow ones first, so nothing waits for them at the end.
   const waiting = tests.map((test, index) => ({ test, index })).sort((a, b) => (b.test.waitMs || 0) - (a.test.waitMs || 0));
@@ -466,19 +513,22 @@ async function verify(agent, program, root) {
 }
 
 async function main(argv) {
-  const at = argv.indexOf('--program');
-  const program = at === -1 ? null : argv[at + 1];
-  const names = argv.filter((arg, i) => !arg.startsWith('--') && (at === -1 || i !== at + 1));
-  const agents = names.length ? names : ['claude', 'codex'];
-  if (agents.some((agent) => !['claude', 'codex'].includes(agent)) || (at !== -1 && (!program || agents.length !== 1))) {
-    console.error('Usage: node scripts/verify-rules.js [claude|codex] [--program <path>]');
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: { program: { type: 'string' }, only: { type: 'string', default: '' } },
+  });
+  const { program, only } = values;
+  const agents = positionals.length ? positionals : ['claude', 'codex'];
+  if (agents.some((agent) => !['claude', 'codex'].includes(agent)) || (program && agents.length !== 1)) {
+    console.error('Usage: node scripts/verify-rules.js [claude|codex] [--program <path>] [--only <words>]');
     process.exit(2);
   }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nod-verify-'));
   let failed = 0;
   for (const agent of agents) {
     const found = program || onPath(agent);
-    if (found) failed += await verify(agent, found, root);
+    if (found) failed += await verify(agent, found, root, only);
     else console.log(`\n${agent} isn't on your PATH. Give its place with --program.`);
   }
   if (failed) console.log(`\n${failed} failed. What each run did is in ${root}`);
