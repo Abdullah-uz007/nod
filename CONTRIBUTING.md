@@ -36,13 +36,13 @@ While you work, keep your real settings out of it by pointing these at scratch f
 | `npm test` | Unit and integration tests. They take seconds and use temporary folders. |
 | `npm run e2e` | Starts the real app with throwaway settings and clicks through it. Run it when you change `src/main` or `src/renderer`. To test a packaged build instead, set `NOD_E2E_APP` to its executable, such as `dist/win-unpacked/Nod.exe`. |
 | `npm run screenshots` | Re-renders every card into `docs/images`. If you change how cards look, include before and after images in your pull request. |
-| `node scripts/verify-rules.js` | Runs the real Claude Code and Codex and checks that rules hold in every mode, and that answers to Claude Code's questions arrive. No account needed: a stand-in model on your computer asks for one harmless action. Run it when you change the rules, the questions or the hooks, and after an agent updates. `--only question` runs only the checks with that word in their name. |
+| `node scripts/verify-rules.js` | Runs the real Claude Code and Codex and checks that rules hold in every mode, that answers to Claude Code's questions arrive, and that finished cards say the right things. No account needed: a stand-in model on your computer asks for one harmless action. Run it when you change the rules, the questions, the finished cards or the hooks, and after an agent updates. `--only question` runs only the checks with that word in their name. |
 | `node scripts/verify-claude.js` | A live check of a real request from your installed Claude Code. It denies everything it's asked, and uses a little of your Claude usage. |
 
 ## Project layout
 
 ```
-bridge/nod-hook.js        Codex's hook: forwards the request to Nod, fails open
+bridge/nod-hook.js        Forwards hooks that can only run a command to Nod, fails open
 src/core/server.js        Local HTTP server: auth, long-poll, hang-up detection
 src/core/normalize.js     Turns each agent's payload into one card model
 src/core/risk.js          Plain-language warnings for risky actions
@@ -54,6 +54,9 @@ src/core/shell*.js        Reads a shell command: what it runs, changes, reads an
 src/core/check.js         Checks the rules before every action (runs as ~/.nod/bridge/nod-rules.js)
 src/core/bundle.js        Packs that check into one file
 src/core/transcript.js    Closes a card when you answer in Claude Code's own window
+src/core/finish.js        What a finished card says, from the end of the chat's transcript
+src/core/finished.js      When a finished card comes, and when it goes
+src/core/lines.js         Reads transcripts from the end, a piece at a time
 src/core/history.js       The local, tamper-evident history
 src/core/setup.js         Adds and removes hooks in agent settings, with backups
 src/main/                 Electron: window, tray, shortcuts, dialogs
@@ -70,8 +73,9 @@ Nod can support an agent that has a hook which runs before a permission prompt, 
 2. Build its exact allow and deny responses in `src/core/decisions.js`.
 3. Add install, uninstall, and status to `src/core/setup.js`. Back files up first, and never reorder other hooks.
 4. If it has a hook that runs before every action, run the rule check there (`src/core/check.js`). Find out what its answers do in the modes where it never asks, and add it to `scripts/verify-rules.js`.
-5. Add tests for each of these, and a sample request to `src/core/demo.js`.
-6. Write down what the agent does when its hook fails or times out. It must fall back to asking the person.
+5. If it has a hook for the end of its work, teach `src/core/finish.js` to read its transcript: when you last wrote, and which files changed since.
+6. Add tests for each of these, and a sample request to `src/core/demo.js`.
+7. Write down what the agent does when its hook fails or times out. It must fall back to asking the person.
 
 ## Pull requests
 

@@ -4,6 +4,13 @@
 // in the tray, `npm run demo`, the screenshot script and the tests. They go through the real
 // server and pipeline, so a demo looks and behaves exactly like the real thing.
 
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+/** How the ids of made-up chats start, so that nothing tries to open one. */
+const DEMO_CHAT = '00000000-de30-4000-8000-';
+
 function project(platform = process.platform) {
   return platform === 'win32' ? 'C:\\Users\\dev\\code\\acme-web' : '/Users/dev/code/acme-web';
 }
@@ -259,4 +266,68 @@ function demoPayloads(platform = process.platform) {
   ];
 }
 
-module.exports = { demoPayloads, project };
+/**
+ * A chat that has just finished. How long it took and what it changed is in its transcript, so
+ * this writes a small one to `dir`.
+ */
+function demoFinish({ dir, platform = process.platform, minutes = 12, now = Date.now(), ...more }) {
+  const cwd = project(platform);
+  const transcript = path.join(dir, 'nod-demo.jsonl');
+  const sessionId = DEMO_CHAT + crypto.randomBytes(6).toString('hex');
+  const at = (part) => new Date(now - minutes * 60000 * (1 - part)).toISOString();
+  const chat = { sessionId, entrypoint: 'claude-desktop', cwd };
+  const edit = (file, type, part) => {
+    const id = `toolu_${part}`;
+    const call = { type: 'tool_use', id, name: 'Write', input: { file_path: join(cwd, file, platform) } };
+    return [
+      { ...chat, type: 'assistant', timestamp: at(part), message: { role: 'assistant', content: [call] } },
+      {
+        ...chat,
+        type: 'user',
+        timestamp: at(part),
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Done' }] },
+        toolUseResult: { type },
+      },
+    ];
+  };
+  const entries = [
+    { type: 'custom-title', customTitle: 'New checkout page', sessionId },
+    {
+      ...chat,
+      type: 'user',
+      timestamp: at(0),
+      origin: { kind: 'human' },
+      message: { role: 'user', content: 'Put the checkout on one page, and add Apple Pay.' },
+    },
+    edit('src/checkout/address.tsx', 'update', 0.1),
+    edit('src/checkout/review.tsx', 'update', 0.2),
+    edit('src/lib/stripe.ts', 'update', 0.3),
+    edit('tests/checkout.test.ts', 'create', 0.4),
+    edit('src/checkout/payment.tsx', 'update', 0.5),
+    edit('src/checkout/page.tsx', 'update', 0.6),
+    edit('tests/checkout.test.ts', 'update', 0.7),
+    edit('src/checkout/page.tsx', 'update', 0.8),
+  ];
+  fs.writeFileSync(transcript, entries.flat().map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+  return {
+    name: 'claude-finished',
+    agent: 'claude',
+    route: 'finished',
+    payload: {
+      session_id: sessionId,
+      transcript_path: transcript,
+      cwd,
+      permission_mode: 'default',
+      hook_event_name: 'Stop',
+      stop_hook_active: false,
+      last_assistant_message:
+        'The checkout now fits on **one page**, and all 48 tests pass. Cards and Apple Pay work. PayPal still needs your business account.\n\n## What changed\n\n- …',
+      background_tasks: [],
+      ...more,
+    },
+  };
+}
+
+const isDemo = (link) => link.includes(DEMO_CHAT);
+
+module.exports = { demoPayloads, demoFinish, isDemo, project };

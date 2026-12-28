@@ -12,10 +12,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
 const { normalize } = require('../src/core/normalize');
-const { demoPayloads } = require('../src/core/demo');
+const { readFinish } = require('../src/core/finish');
+const { demoPayloads, demoFinish } = require('../src/core/demo');
 
 // A throwaway browser profile, so zoom levels or caches never leak in from (or out to) other runs.
-app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'nod-shots-')));
+const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'nod-shots-'));
+app.setPath('userData', TEMP);
 
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(ROOT, 'docs', 'images');
@@ -44,23 +46,45 @@ const SCENES = [
     demos: ['codex-push'],
     card: { rule: { pattern: 'git push*', note: 'I want to see every push' }, held: true, alwaysAllow: null },
   },
+  { file: 'claude-finished-dark.png', theme: 'dark', demos: ['claude-finished'] },
+  {
+    file: 'codex-finished-light.png',
+    theme: 'light',
+    demos: ['claude-finished'],
+    card: {
+      agent: 'codex',
+      agentName: 'Codex',
+      title: 'Finished in 4 min',
+      chat: 'Flaky sign-in test',
+      words: 'The test failed whenever midnight passed while it ran. It uses a fixed time now, and 50 runs in a row passed.',
+      changed: { count: 1, files: [{ name: 'tests/sign-in.test.ts', path: 'tests/sign-in.test.ts' }] },
+      app: 'Codex',
+    },
+  },
   { file: 'outcome-allowed-dark.png', theme: 'dark', demos: ['claude-bash'], outcome: 'allowed' },
   { file: 'outcome-denied-light.png', theme: 'light', demos: ['codex-push'], outcome: 'denied' },
 ];
 
 const filter = process.argv.slice(2).find((a) => !a.startsWith('-') && !a.endsWith('.js'));
 
-function cardsFor(names, extra = {}) {
-  const all = demoPayloads('darwin');
-  const now = Date.now();
-  return names.map((name, i) => {
-    const demo = all.find((d) => d.name === name);
-    const card = normalize(demo.agent, demo.payload, { now: now - 95000, timeoutMs: 600000 });
-    return { ...JSON.parse(JSON.stringify(card)), ...extra, id: `demo-${i}-${name}` };
-  });
+async function cardFor({ name, agent, payload }, now) {
+  if (name === 'claude-finished') return (await readFinish({ agent, payload, finishedAt: now })).card;
+  return normalize(agent, payload, { now: now - 95000, timeoutMs: 600000 });
 }
 
-function shoot(scene) {
+function cardsFor(names, extra = {}) {
+  const all = [...demoPayloads('darwin'), demoFinish({ dir: TEMP, platform: 'darwin' })];
+  const now = Date.now();
+  return Promise.all(
+    names.map(async (name, i) => {
+      const card = await cardFor(all.find((d) => d.name === name), now);
+      return { ...JSON.parse(JSON.stringify(card)), ...extra, id: `demo-${i}-${name}` };
+    }),
+  );
+}
+
+async function shoot(scene) {
+  const cards = await cardsFor(scene.demos, scene.card);
   return new Promise((resolve, reject) => {
     nativeTheme.themeSource = scene.theme;
     const win = new BrowserWindow({
@@ -77,7 +101,6 @@ function shoot(scene) {
         zoomFactor: 1,
       },
     });
-    const cards = cardsFor(scene.demos, scene.card);
     const failsafe = setTimeout(() => finish(new Error(`timed out: ${scene.file}`)), 20000);
     let height = 0;
     let settle = null;

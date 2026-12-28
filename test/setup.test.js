@@ -23,24 +23,31 @@ function envFor() {
 
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const TOKEN = 'b'.repeat(64);
+/** Nod's bridge in this test's folders. */
+const bridgeIn = (env) => {
+  const source = path.join(tempDir(), 'nod-hook.js');
+  fs.writeFileSync(source, '// bridge');
+  return setup.installBridge({ source, env });
+};
 /** Connects Claude Code the way the tray does, with this test's folders. */
 const connectClaude = (env, more = {}) => {
-  const check = setup.claudeCheck({ script: setup.installCheck({ env }), node: process.execPath });
-  return setup.installClaude({ env, port: 46630, token: TOKEN, check, ...more });
+  const node = process.execPath;
+  const check = setup.claudeCheck({ script: setup.installCheck({ env }), node });
+  const report = setup.claudeReport({ script: bridgeIn(env), node });
+  return setup.installClaude({ env, port: 46630, token: TOKEN, check, report, ...more });
 };
 /** The commands for a Codex connection, from scripts that are really there. */
 const codexCommands = (env) => {
-  const source = path.join(tempDir(), 'nod-hook.js');
-  fs.writeFileSync(source, '// bridge');
   const node = { node: 'node', platform: 'linux' };
   return {
-    command: setup.codexCommand({ ...node, script: setup.installBridge({ source, env }) }),
+    command: setup.codexCommand({ ...node, script: bridgeIn(env) }),
+    reportCommand: setup.codexCommand({ ...node, script: bridgeIn(env), args: 'finished codex' }),
     checkCommand: setup.codexCommand({ ...node, script: setup.installCheck({ env }), args: 'codex 600' }),
   };
 };
 const backups = (file) => fs.readdirSync(path.dirname(file)).filter((f) => f.includes('.nod-backup-'));
 
-test('claude: adds an HTTP hook to a fresh settings file', () => {
+test('claude: adds its hooks to a fresh settings file', () => {
   const { env } = envFor();
   const res = connectClaude(env);
   assert.equal(res.changed, true);
@@ -54,6 +61,8 @@ test('claude: adds an HTTP hook to a fresh settings file', () => {
   const [check] = data.hooks.PreToolUse[0].hooks;
   assert.deepEqual([check.type, check.command, check.args], ['command', process.execPath, [setup.installedCheckPath(env), 'claude']]);
   assert.equal(check.onFailure, 'block', 'a check that cannot run must not let the action through');
+  const report = { type: 'command', command: process.execPath, args: [setup.installedBridgePath(env), 'finished', 'claude'], timeout: 10 };
+  for (const event of ['Stop', 'StopFailure']) assert.deepEqual(data.hooks[event], [{ matcher: '*', hooks: [report] }], event);
   assert.equal(setup.statusClaude({ env, port: 46630, token: TOKEN }), 'on');
   assert.equal(setup.statusClaude({ env, port: 46630, token: 'c'.repeat(64) }), 'outdated');
 });
@@ -79,7 +88,8 @@ test('claude: keeps your settings and hooks, backs up, and is idempotent', () =>
   const data = read(file);
   assert.equal(data.theme, 'dark');
   assert.deepEqual(data.permissions, mine.permissions);
-  assert.deepEqual(data.hooks.Stop, mine.hooks.Stop);
+  assert.equal(data.hooks.Stop.length, 2);
+  assert.deepEqual(data.hooks.Stop[0], mine.hooks.Stop[0]);
   assert.equal(data.hooks.PermissionRequest.length, 2);
   assert.deepEqual(data.hooks.PermissionRequest[0], mine.hooks.PermissionRequest[0]);
   assert.equal(data.hooks.PreToolUse.length, 2);
@@ -93,6 +103,7 @@ test('claude: keeps your settings and hooks, backs up, and is idempotent', () =>
   assert.equal(moved.changed, true);
   assert.equal(read(file).hooks.PermissionRequest.length, 2, 'replaces rather than duplicates');
   assert.equal(read(file).hooks.PreToolUse.length, 2);
+  assert.equal(read(file).hooks.Stop.length, 2);
 
   const removed = setup.uninstallClaude({ env });
   assert.equal(removed.changed, true);
@@ -116,6 +127,25 @@ test('claude: a connection without a working rule check needs reconnecting', () 
   assert.equal(status(), 'outdated', 'the script is gone');
   connectClaude(env, { check: { command: path.join(env.NOD_HOME, 'no-node.exe'), args: [setup.installCheck({ env }), 'claude'] } });
   assert.equal(status(), 'outdated', 'the program is gone');
+});
+
+test('claude: without the hooks for finished cards, everything else still counts as connected', () => {
+  const { env } = envFor();
+  const file = setup.claudeSettingsPath(env);
+  const status = () => setup.statusClaude({ env, port: 46630, token: TOKEN });
+  connectClaude(env);
+  fs.writeFileSync(config.checkedPath(env.NOD_HOME, 'claude'), '');
+  const { hooks } = read(file);
+  for (const missing of [['Stop'], ['StopFailure'], ['Stop', 'StopFailure']]) {
+    const rest = Object.fromEntries(Object.entries(hooks).filter(([event]) => !missing.includes(event)));
+    fs.writeFileSync(file, JSON.stringify({ hooks: rest }));
+    assert.equal(status(), 'partly', missing.join(' and '));
+  }
+  assert.equal(connectClaude(env).changed, true);
+  assert.equal(status(), 'on');
+  assert.ok(setup.checkedAt('claude', env), 'the rule check is the same, so it still counts as tried');
+  fs.rmSync(setup.installedBridgePath(env));
+  assert.equal(status(), 'partly', 'the script is gone');
 });
 
 test('claude: uninstall cleans up empty hook sections', () => {
@@ -147,8 +177,9 @@ test('codex: appends after your hooks and keeps their positions', () => {
   };
   fs.writeFileSync(file, JSON.stringify(theirs));
 
-  const { command, checkCommand } = codexCommands(env);
-  const res = setup.installCodex({ env, command, checkCommand });
+  const commands = codexCommands(env);
+  const { command, checkCommand, reportCommand } = commands;
+  const res = setup.installCodex({ env, ...commands });
   assert.equal(res.changed, true);
   assert.equal(res.needsTrust, true);
   let data = read(file);
@@ -158,13 +189,17 @@ test('codex: appends after your hooks and keeps their positions', () => {
   assert.deepEqual(data.hooks.PreToolUse[0], theirs.hooks.PreToolUse[0]);
   assert.equal(data.hooks.PreToolUse[1].hooks[0].command, checkCommand);
   assert.equal(data.hooks.PreToolUse[1].hooks[0].timeout, 600);
+  assert.deepEqual(data.hooks.Stop[0], theirs.hooks.Stop[0]);
+  const [finished] = data.hooks.Stop[1].hooks;
+  assert.deepEqual([finished.command, finished.timeout], [reportCommand, 10]);
+  assert.equal('StopFailure' in data.hooks, false, 'Codex has no such hook');
   assert.equal(setup.statusCodex({ env, command, checkCommand }), 'on');
 
-  const again = setup.installCodex({ env, command, checkCommand });
+  const again = setup.installCodex({ env, ...commands });
   assert.equal(again.changed, false, 'unchanged hooks keep their Codex trust');
 
   const command2 = setup.codexCommand({ script: '/new/place/nod-hook.js', node: 'node', platform: 'linux' });
-  setup.installCodex({ env, command: command2, checkCommand });
+  setup.installCodex({ env, ...commands, command: command2 });
   data = read(file);
   assert.equal(data.hooks.PermissionRequest.length, 2, 'updates in place');
   assert.equal(data.hooks.PermissionRequest[1].hooks[0].command, command2);
@@ -173,15 +208,30 @@ test('codex: appends after your hooks and keeps their positions', () => {
   assert.deepEqual(read(file), theirs);
 });
 
+test('codex: adding the hook for finished cards leaves the ones Codex already trusts untouched', () => {
+  const { env } = envFor();
+  const file = setup.codexHooksPath(env);
+  const commands = codexCommands(env);
+  setup.installCodex({ env, ...commands });
+  fs.writeFileSync(config.checkedPath(env.NOD_HOME, 'codex'), '');
+  const { Stop, ...before } = read(file).hooks;
+  fs.writeFileSync(file, JSON.stringify({ hooks: before }));
+  assert.equal(setup.statusCodex({ env }), 'partly', 'connected by a Nod from before the finished cards');
+  assert.equal(setup.installCodex({ env, ...commands }).needsTrust, true);
+  assert.deepEqual(read(file).hooks, { ...before, Stop });
+  assert.equal(setup.statusCodex({ env }), 'on');
+  assert.ok(setup.checkedAt('codex', env));
+});
+
 test('codex: adding the rule check leaves a hook Codex already trusts untouched', () => {
   const { env } = envFor();
   const file = setup.codexHooksPath(env);
-  const { command, checkCommand } = codexCommands(env);
-  const before = { hooks: { PermissionRequest: [{ matcher: '*', hooks: [setup.codexHandler({ command })] }] } };
+  const commands = codexCommands(env);
+  const before = { hooks: { PermissionRequest: [{ matcher: '*', hooks: [setup.codexHandler({ command: commands.command })] }] } };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(before));
   assert.equal(setup.statusCodex({ env }), 'outdated', 'connected by a Nod from before the check');
-  assert.equal(setup.installCodex({ env, command, checkCommand }).needsTrust, true);
+  assert.equal(setup.installCodex({ env, ...commands }).needsTrust, true);
   assert.deepEqual(read(file).hooks.PermissionRequest, before.hooks.PermissionRequest);
   assert.equal(setup.statusCodex({ env }), 'on');
   fs.rmSync(setup.installedCheckPath(env));
@@ -192,7 +242,7 @@ test('codex: warns when hooks are turned off', () => {
   const { env } = envFor();
   fs.mkdirSync(setup.codexDir(env), { recursive: true });
   fs.writeFileSync(setup.codexConfigPath(env), 'model = "x"\n\n[features]\nhooks = false\n');
-  const res = setup.installCodex({ env, command: 'node /x/nod-hook.js codex', checkCommand: 'node /x/nod-rules.js codex 600' });
+  const res = setup.installCodex({ env, ...codexCommands(env) });
   assert.equal(res.warnings.length, 1);
   assert.match(res.warnings[0], /turned off/);
 });
@@ -244,7 +294,7 @@ test('node: the saved path is one that keeps working', () => {
   assert.equal(setup.findNode({ PATH: '' }), null);
 });
 
-test('a changed hook counts as not run yet', () => {
+test('a changed rule check counts as not run yet', () => {
   const { env } = envFor();
   const ran = (agent) => fs.writeFileSync(config.checkedPath(env.NOD_HOME, agent), '');
   const commands = codexCommands(env);
@@ -254,14 +304,18 @@ test('a changed hook counts as not run yet', () => {
   ran('codex');
   connectClaude(env);
   setup.installCodex({ env, ...commands });
-  assert.ok(setup.checkedAt('claude', env) && setup.checkedAt('codex', env), 'connecting again changes nothing');
   connectClaude(env, { port: 47000 });
+  assert.ok(setup.checkedAt('claude', env) && setup.checkedAt('codex', env), 'the check itself is still the same');
+  connectClaude(env, { check: { command: process.execPath, args: [setup.installCheck({ env }), 'claude', '--new'] } });
   setup.installCodex({ env, ...commands, checkCommand: `${commands.checkCommand} --new` });
   assert.deepEqual([setup.checkedAt('claude', env), setup.checkedAt('codex', env)], [null, null]);
 });
 
-test('claude: the rule check starts without a shell, also from Nod\'s own runtime', () => {
+test('claude: Nod\'s scripts start without a shell, also from Nod\'s own runtime', () => {
   const script = '/home/me/.nod/bridge/nod-rules.js';
+  const report = setup.claudeReport({ script: '/home/me/.nod/bridge/nod-hook.js', node: '/usr/bin/node', platform: 'linux' });
+  const args = ['/home/me/.nod/bridge/nod-hook.js', 'finished', 'claude'];
+  assert.deepEqual(report, { command: '/usr/bin/node', args }, 'a report that fails must not stop anything');
   assert.deepEqual(setup.claudeCheck({ script, node: '/usr/bin/node', platform: 'linux' }), {
     command: '/usr/bin/node',
     args: [script, 'claude'],
@@ -284,8 +338,14 @@ test('a connection from a folder with an unusual name counts as working', { skip
     const bridge = path.join(path.dirname(script), 'nod-hook.js');
     fs.writeFileSync(bridge, '// bridge');
     const own = { node: process.execPath, runAsNode: true };
-    connectClaude(env, { check: setup.claudeCheck({ script, ...own }) });
-    setup.installCodex({ env, command: setup.codexCommand({ script: bridge, ...own }), checkCommand: setup.codexCommand({ script, ...own, args: 'codex 600' }) });
+    connectClaude(env, { check: setup.claudeCheck({ script, ...own }), report: setup.claudeReport({ script: bridge, ...own }) });
+    fs.writeFileSync(bridge, '// bridge');
+    setup.installCodex({
+      env,
+      command: setup.codexCommand({ script: bridge, ...own }),
+      checkCommand: setup.codexCommand({ script, ...own, args: 'codex 600' }),
+      reportCommand: setup.codexCommand({ script: bridge, ...own, args: 'finished codex' }),
+    });
     const status = () => [setup.statusClaude({ env, port: 46630, token: TOKEN }), setup.statusCodex({ env })];
     assert.deepEqual(status(), ['on', 'on'], name);
     fs.rmSync(script);
@@ -321,4 +381,10 @@ test('config: creates a private token once and keeps it', () => {
   assert.equal(saved.ui.position, config.defaultPosition());
   assert.equal(saved.ui.theme, 'dark');
   assert.equal(config.loadConfig({ env, platform: 'darwin' }).ui.theme, 'dark');
+});
+
+test('config: finished cards come after a minute of work, unless you say otherwise', () => {
+  const after = (finishedAfterSec) => config.sanitize({ ui: { finishedAfterSec } }, 'win32').ui.finishedAfterSec;
+  assert.deepEqual([after(undefined), after(0), after(300), after(null)], [60, 0, 300, null]);
+  assert.deepEqual([after('5'), after(-1), after(1.5), after(1e9)], [60, 60, 60, 60]);
 });

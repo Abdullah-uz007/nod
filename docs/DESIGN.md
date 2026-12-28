@@ -1,12 +1,12 @@
 # Nod: system design
 
-Nod is a small desktop app that answers your AI coding agents' permission prompts from a floating card. When Claude Code or Codex needs your OK to run a command or edit a file, the card appears on top of whatever you're doing. You read exactly what the agent wants, then allow or deny it with a click or a shortcut, without switching windows. When Claude Code gives you options to choose from, you choose on the card too. Your own rules can answer requests for you, and the ones that stop or ask hold even when the agent runs without asking.
+Nod is a small desktop app that answers your AI coding agents' permission prompts from a floating card. When Claude Code or Codex needs your OK to run a command or edit a file, the card appears on top of whatever you're doing. You read exactly what the agent wants, then allow or deny it with a click or a shortcut, without switching windows. When Claude Code gives you options to choose from, you choose on the card too, and when an agent has finished something longer, a card tells you. Your own rules can answer requests for you, and the ones that stop or ask hold even when the agent runs without asking.
 
 This document explains how it works and why it's built this way.
 
 ## The problem
 
-Coding agents pause and wait whenever they need permission. The prompt lives inside the agent's own terminal or app, so you either keep that window in front of you or keep checking on it. If you're in a browser, an editor, or a meeting, the agent sits idle until you notice.
+Coding agents pause and wait whenever they need permission. The prompt lives inside the agent's own terminal or app, so you either keep that window in front of you or keep checking on it. If you're in a browser, an editor, or a meeting, the agent sits idle until you notice. The same goes for the end of its work: until you look, you don't know that it's done, or how it went.
 
 The other way out is to let the agent run without asking, in Claude Code's Auto mode or Codex's Full access. Then nothing waits, but a push or a publish goes through as easily as everything else.
 
@@ -24,7 +24,7 @@ Out of scope for v1: approvals from your phone, editing a command before you app
 
 ## How the agents let other programs answer
 
-Nod uses two hooks that both agents have. `PermissionRequest` fires only when the agent is about to ask you something, so it never fires for actions you've already allowed. `PreToolUse` fires before every action, whether the agent would ask or not.
+Nod uses three hooks that both agents have. `PermissionRequest` fires only when the agent is about to ask you something, so it never fires for actions you've already allowed. `PreToolUse` fires before every action, whether the agent would ask or not. `Stop` fires when the agent has finished.
 
 ### When the agent asks: `PermissionRequest`
 
@@ -39,7 +39,7 @@ Nod uses two hooks that both agents have. `PermissionRequest` fires only when th
 | No answer | An empty response, so Claude Code shows its own dialog | Empty output with exit 0, so Codex shows its own prompt |
 | If the hook fails or times out | Not a blocking error, so the normal dialog appears | The hook run fails, so the normal prompt appears |
 | Native prompt while Nod waits | It's up at the same time, in the desktop app, the IDE extensions and the terminal. Whichever answer comes first wins, and the other prompt goes away. | Codex waits for the hook, then shows its prompt |
-| One-time setup | Adds both hooks to `~/.claude/settings.json` | Adds both hooks to `~/.codex/hooks.json`, then you trust them once in Codex (`/hooks`, or **Settings → Hooks** in the app) |
+| One-time setup | Adds Nod's hooks to `~/.claude/settings.json` | Adds Nod's hooks to `~/.codex/hooks.json`, then you trust them once in Codex (`/hooks`, or **Settings → Hooks** in the app) |
 
 Facts above come from the Claude Code hooks reference (code.claude.com/docs/en/hooks) and the Codex hooks docs and source (`codex-rs/hooks`). They were checked with the real programs: Claude Code 2.1.330, 2.1.355 and 2.1.358, and Codex 0.174 and 0.180 (see Testing).
 
@@ -72,6 +72,22 @@ Codex's newer models don't call tools directly. They write a small script that c
 
 The script leaves a mark in `~/.nod/bridge` when it runs, at most once a minute. That's how **History & rules** can say whether an agent really runs the check, or is only connected (a session that hasn't restarted yet, or a Codex hook you haven't trusted).
 
+### When the work is done: `Stop`
+
+| | Claude Code | Codex |
+|---|---|---|
+| Hook | `Stop`, and `StopFailure` when an error ended the work | `Stop`. After an error, no hook runs. |
+| How it reaches Nod | A program and its arguments: `node nod-hook.js finished claude` | A shell command: `node nod-hook.js finished codex` |
+| What it brings | The agent's last message, where the transcript is, and what still runs in the background | The agent's last message, where the transcript is, and which turn it was |
+| You stopped the work yourself | No hook runs | Same |
+| Nod's answer | Nothing, at once. (An answer could make the agent go on.) | Same |
+
+Claude Code could send this over HTTP too, but then it would show an error each time it finishes while Nod is closed. The script stays quiet, and gives up after 3 seconds. It sends the report to an address of its own, `/v1/finished/…`, that a Nod from before finished cards doesn't know. So if you go back to an older version, it ignores the report instead of taking it for a request.
+
+The hook doesn't say how long the agent worked or what it changed. That's in the chat's transcript, a file both agents write with one JSON entry per line. `src/core/finish.js` reads it from the end back to your message (see Finished cards). These files can be hundreds of megabytes, but the last piece of work is at the end, so this usually takes a few milliseconds.
+
+The formats of these files aren't documented. If one changes, finished cards stay away or say less. Requests, questions and rules don't depend on it.
+
 ## Architecture
 
 ```mermaid
@@ -79,6 +95,7 @@ flowchart LR
   CC[Claude Code] -- "HTTP POST\n(hook JSON)" --> S
   CX[Codex] -- spawns --> B[nod-hook.js\nbridge]
   B -- "HTTP POST" --> S
+  CC -- "when it has finished" --> B
   CC -- "before every action" --> R[nod-rules.js\nrule check]
   CX -- "before every action" --> R
   R -. "blocked, or held for you" .-> S
@@ -100,10 +117,12 @@ The HTTP request stays open, which makes it a long poll, until you decide. **The
 | Normalizer | `src/core/normalize.js` | Turns each agent's payload into one card model: title, command, diff, file, URL, or JSON. |
 | Risk check | `src/core/risk.js` | Spots destructive or sensitive actions and explains them in plain words. It warns and slows Allow down; it never blocks. |
 | Patch and diff | `src/core/patch.js`, `src/core/diff.js` | Renders Claude Code edits and Codex `apply_patch` changes as compact diffs. |
-| Decisions | `src/core/decisions.js` | Builds each agent's exact response JSON, for both hooks. |
+| Decisions | `src/core/decisions.js` | Builds each agent's exact response JSON. |
 | Setup | `src/core/setup.js`, `scripts/setup.js` | Safely adds or removes Nod's hooks in each agent's config, and writes the scripts they run into `~/.nod/bridge`. |
-| Bridge | `bridge/nod-hook.js` | A dependency-free Node script for agents that only run commands, like Codex. Fails open. |
+| Bridge | `bridge/nod-hook.js` | A dependency-free Node script for hooks that can only run a command: all of Codex's, and the ones that report the end of the work. Fails open. |
 | Transcript follower | `src/core/transcript.js` | Closes a card when you answer in Claude Code's own window instead. |
+| Finished cards | `src/core/finish.js`, `src/core/finished.js` | The first works out what a card says. The second decides when it comes, and when it goes. |
+| Transcript reader | `src/core/lines.js` | Follows the end of a transcript, or reads it backwards. Never loads a whole one. |
 | Questions | `src/core/questions.js` | Reads the questions Claude Code asks you, and turns what you chose into the answers it expects. |
 | Queue and rules | `src/core/controller.js` | Keeps waiting requests in order and enforces the decision rules: only the card on top can be answered, a yes or an answer waits out the arming delay, and every request gets exactly one answer. Plain logic with no Electron, so it's unit tested. |
 | Placement and shortcuts | `src/core/layout.js`, `src/core/keys.js` | Where the card sits on each display, and which global shortcuts are valid and how they're labeled on each platform. |
@@ -155,6 +174,37 @@ flowchart TD
 
 Codex may still ask about an action you just allowed on such a card, for example to run it outside its sandbox. Your yes covers that question too, once and for two minutes, so you don't answer twice.
 
+## Finished cards
+
+A card that comes too often gets ignored, and one that says "done" too early is wrong. So most of the work is in deciding when to say something:
+
+```mermaid
+flowchart TD
+  P["Stop: the agent has finished"] --> Y{"Did you start this work?"}
+  Y -- "no: a script or a schedule" --> N["No card"]
+  Y -- "yes" --> L{"Did it take a minute or more?"}
+  L -- "no" --> N
+  L -- "yes" --> B{"Does something it started still run?"}
+  B -- "no, or only something like a dev server" --> C["The card comes up"]
+  B -- "a subagent" --> W["No card yet: the agent goes on when that ends, and finishes again"]
+  B -- "another job" --> Q["The card waits up to 5 minutes for the agent to go on"]
+  Q -- "it doesn't" --> C
+```
+
+| On the card | Where it comes from |
+|---|---|
+| How long it took | From your message to the end. If the work was over and something else woke the agent later, such as a schedule, the time counts from there. |
+| The chat's name | The one you gave it, or else the agent's own |
+| What was done | The start of the agent's last message, as plain text without headings, tables and code. Values that look like secrets are masked. |
+| Which files changed | The agent's own edits, those of Claude Code's subagents, and what its commands changed in Git projects. A file counts once, one that came and went doesn't count, and neither do temporary files outside the project. |
+| What still runs | Claude Code's list of background tasks, but only those from this piece of work |
+
+A chat has one card at most. It goes away when the chat goes on, whether you wrote something or something else woke the agent up, because then it's no longer true. Finished cards come after all requests, don't count as waiting, and don't go into the history. While Nod is paused, there are none.
+
+**Open chat** uses the links that both desktop apps have: `claude://resume?session=…` and `codex://threads/…`. They bring up the chat and do nothing else. The button is only there if the chat runs in that app. Terminals and editors offer no way to find the right window from outside.
+
+Not on the card, because Nod can't know: files that Codex's commands or subagents changed, and files that Claude Code's commands changed outside of Git projects. The agents don't note those in the chat's transcript.
+
 ## Failure modes
 
 Without a never-allow or always-ask rule in play, every path below ends at the agent's own prompt. None of them ends in a silent approval or a stuck agent.
@@ -168,6 +218,7 @@ Without a never-allow or always-ask rule in play, every path below ends at the a
 | The agent hangs up (you pressed Esc in Codex, or closed the session) | Nod notices the closed connection, and the card closes. |
 | Nod crashes mid-request | The socket closes and the agent treats it as a failed hook, so its prompt appears. |
 | Payload is malformed | Nod returns 400, the agent treats it as a failed hook, and its prompt appears. |
+| A finish can't be read, or Nod is closed when the agent finishes | There's no finished card. The agent notices nothing. |
 | The port is taken | The tray says so and the hooks fail open. Change the port in `~/.nod/config.json` and run setup again. |
 
 Never-allow and always-ask rules fail the other way:
@@ -197,6 +248,7 @@ Anything that can approve actions for an AI agent is a security boundary, so Nod
 11. **Rules lean towards no.** Never-allow and always-ask rules match as broadly as they can and hold in every mode. Allow rules never override a risk warning and only cover simple, fully visible requests (see Rules and history). While Nod runs, every decision a rule makes is shown briefly and written to the history.
 12. **Rules guard their own switches.** With at least one never-allow or always-ask rule, Nod also asks before an agent changes the files that could turn them off: Nod's own folder, and the settings and hook files of both agents.
 13. **The history keeps secrets out.** Values that look like API keys, tokens, passwords or credentials in URLs are masked before anything is written to disk.
+14. **Links are Nod's own.** The card's page only reports that you clicked **Open chat**. The link comes from the app itself: a fixed start and the chat's id, which has to be a UUID. Nothing an agent writes gets into it.
 
 What Nod doesn't defend against: malware already running as your user. Such code can edit your agent settings directly, with or without Nod. And rules judge what an agent says it's about to do, not what a script or program does once it runs. The README lists [what rules can't see](../README.md#what-rules-cant-see).
 
@@ -223,6 +275,21 @@ What Nod doesn't defend against: malware already running as your user. Such code
   alwaysAllow: { label: "Always allow", hint: "Adds Bash(npm install:*) to this project" } | null,
   receivedAt: 1765843200000,
   timeoutMs: 600000
+}
+```
+
+A finished card has the same start, up to `cwd`. Then:
+
+```js
+{
+  kind: "finished",
+  title: "Finished in 12 min",  // or "Stopped after …" when an error ended the work
+  failed: false,
+  chat: "New checkout page",
+  words: "The checkout now fits on one page, and all 48 tests pass.",
+  changed: { count: 6, files: [{ name: "page.tsx", path: "/Users/me/code/my-app/src/page.tsx" }] } | null, // names up to three
+  running: ["Dev server"],
+  app: "Claude"                 // where "Open chat" goes, or null. The link itself stays in the main process.
 }
 ```
 
@@ -291,6 +358,7 @@ Every request and its outcome is added to `~/.nod/history.jsonl` on your compute
 | Zero runtime dependencies | Fewer supply-chain risks for a tool that sits on a security boundary. | A few small utilities written by hand, like the PNG icon encoder and the diff. |
 | Claude Code's questions via an HTTP hook | Nothing extra to install and no process spawned per question. | Claude Code 2.1 or later. |
 | Rules via a script before every action | It works while Nod is closed, and Claude Code can be told to block when it fails. An HTTP hook can do neither. | Every action starts a process first: about 0.1 s on an idle PC, and 0.3 to 0.4 s during a heavy build. Nearly all of that is Node starting; the check itself takes 20 to 30 ms. In Codex on Windows it's about 0.3 s, because Codex starts PowerShell for every hook. |
+| Finished cards read the transcript | The hook brings only the agent's last words. The transcript has the rest, even if the work began before Nod was started, and there's nothing to keep track of. | Its format isn't documented and can change. A live check notices. |
 | Codex via a Node bridge | Codex hooks run commands only. | When running from source, it uses the Node on your PATH. Packaged builds run the bridge with the app's own runtime, so Node isn't needed. |
 | Node's built-in test runner | Tests need no dependencies either. | |
 
@@ -299,22 +367,23 @@ Every request and its outcome is added to `~/.nod/history.jsonl` on your compute
 - **Card:** 380 px wide with a 18 px radius. It shows the agent and project at the top, then a title and plain-language summary, then the details (command, diff, file preview, or URL), then actions.
 - **Actions:** **Deny** and **Allow** (primary), plus **Always allow** when Claude Code suggests a rule, and **Answer in Claude Code** or **Answer in Codex**, which hands the decision back. A card for an action that Codex is holding says "Codex is waiting. No answer means no." instead, because there's no prompt to go back to.
 - **Questions:** the question is the title, and every option is a button with its explanation. One question with one choice is a single click. Several questions become tabs, and "choose all that apply" becomes checkboxes. Then nothing goes out until every question has an answer and you press **Send**, and the same goes for options with a preview, so you can compare them first. The last row takes your own words. Previews are shown as text. Claude Code can also send small web pages as previews, and the card never draws those, because they could look like anything.
+- **Finished cards:** a green check, "Finished in 12 min" and the chat's name, then up to three lines of the agent's own words, and one line for the files. **Close** and **Open chat** are the only buttons. The card leaves after 30 seconds, but the time stops while you're away (no mouse and no keys for 10 seconds) and while the pointer is on the card. If a request came in between, it starts again. If an error ended the work, it says "Stopped after 7 min" in amber.
 - **Rules on the card:** when an always-ask rule brought the card up, it names the rule and shows your note, and leaves out **Always allow**.
 - **States:** arriving, arming, pending, deciding (the button morphs into a check or cross), and closed (as allowed, denied, answered elsewhere, or timed out).
 - **Queue:** the top card is fully visible and up to two more peek out behind it, with a "1 of 3" counter.
 - **Shortcuts:** `Ctrl+Alt+Y` allows and `Ctrl+Alt+N` denies (`⌥⌘Y` and `⌥⌘N` on macOS). They're global, registered only while a card is waiting. Once you've clicked on a card, `Y` and `N` work too. A question needs more than a yes, so there the first one hands the card the keyboard (numbers and arrows choose, `Enter` goes on) and the second passes the question back. Both can be changed in the settings file (`ui.allowKey`, `ui.denyKey`), which matters on keyboard layouts where `Ctrl+Alt` is AltGr and types characters.
 - **Placement:** on the display under your mouse, in a corner you choose (bottom right by default on Windows and Linux, top right on macOS).
 - **Themes:** follows the system, or set dark or light. Honors reduced motion and high contrast.
-- **Accessibility:** the card is an `alertdialog` with a live-region announcement, real buttons, visible focus rings, and full keyboard use.
-- **Sound:** a soft two-note chime synthesized with Web Audio, so there are no audio files. You can turn it off.
-- **Timeout bar:** a hairline along the bottom of the card shows how long until the agent takes the question back.
+- **Accessibility:** the card is an `alertdialog` (a finished one, which needs no answer, a `dialog`) with a live-region announcement, real buttons, visible focus rings, and full keyboard use.
+- **Sound:** a soft two-note chime, and three rising notes for finished work, synthesized with Web Audio, so there are no audio files. You can turn it off.
+- **Timeout bar:** a hairline along the bottom of the card shows how long until the agent takes the question back, or until a finished card leaves.
 
 ## Testing
 
-- **Unit** (`npm test`): risk warnings, normalization for every tool type, patch parsing, diffing, decision JSON, setup merges, your rules and the reading of shell commands, the queue, card placement, and shortcut parsing. They use temporary folders and never your real config.
+- **Unit** (`npm test`): risk warnings, normalization for every tool type, patch parsing, diffing, decision JSON, setup merges, your rules and the reading of shell commands, the queue, what finished cards say and when they come, card placement, and shortcut parsing. They use temporary folders and never your real config.
 - **Integration** (`npm test`): server round trips (auth, Origin and Host checks, hang-up detection, pause) and the bridge (forwarding, and failing open when Nod is down). The exact Codex command also runs in both shells Codex may use, from a folder with spaces and other special characters in its name. The rule check runs as its own process, the way agents start it, with Nod open, paused, closed and hanging.
-- **App end to end** (`npm run e2e`): starts the real app with a throwaway settings folder, sends hook requests the way an agent does, clicks the real buttons through the DevTools protocol, answers questions by mouse and keyboard, and checks every answer. It also builds and clicks the real tray menu to test pausing and moving the card, connects both agents in throwaway folders and runs exactly the hook commands it finds there, checks that rules answer (and refuse chained commands), that the history records every answer, and that the History & rules window lists and adds rules. Set `NOD_E2E_APP` to run it against a packaged build.
-- **Rules and questions, live** (`node scripts/verify-rules.js`): runs the real Claude Code and Codex, installs the hooks with `npm run setup`, and checks what actually ran: never-allow and always-ask in every mode, file edits, MCP tools, subagents, both kinds of Codex models, slow answers, answers given in Claude Code's own window, Nod closed, and the check missing. For Claude Code's questions it checks that your answers reach the model, in every mode. The agents talk to a stand-in model on your computer that asks for one harmless action, so it needs no account and costs nothing. All of this depends on how the agents treat their hooks, so run it after they update.
+- **App end to end** (`npm run e2e`): starts the real app with a throwaway settings folder, sends hook requests the way an agent does, clicks the real buttons through the DevTools protocol, answers questions by mouse and keyboard, and checks every answer. It also builds and clicks the real tray menu to test pausing and moving the card, connects both agents in throwaway folders and runs exactly the hook commands it finds there, checks that rules answer (and refuse chained commands), that finished cards come, wait and go when they should, that the history records every answer, and that the History & rules window lists and adds rules. Set `NOD_E2E_APP` to run it against a packaged build.
+- **Rules, questions and finished cards, live** (`node scripts/verify-rules.js`): runs the real Claude Code and Codex, installs the hooks with `npm run setup`, and checks what actually ran: never-allow and always-ask in every mode, file edits, MCP tools, subagents, both kinds of Codex models, slow answers, answers given in Claude Code's own window, Nod closed, and the check missing. For Claude Code's questions it checks that your answers reach the model, in every mode. For finished cards it checks that they name the files that changed, also when a subagent changed them, and that work a script started doesn't bring one up. The agents talk to a stand-in model on your computer that asks for one harmless action, so it needs no account and costs nothing. All of this depends on how the agents treat their hooks and write their transcripts, so run it after they update.
 - **A request, live:** `node scripts/verify-claude.js` runs a real `claude -p` session whose PermissionRequest hook points at Nod's server, answered with Deny. The hook is passed with `--settings`, so your own settings files are untouched. This checks the real payload shape without approving anything, and uses a little of your Claude usage. Codex was checked by hand in its desktop app: a real request reached the card, and Allow let the command run.
 - **Visual** (`npm run screenshots`): renders every card type offscreen into `docs/images/`.
 
@@ -323,5 +392,4 @@ Every request and its outcome is added to `~/.nod/history.jsonl` on your compute
 - Signed installers for each platform (the GitHub Actions workflow already builds unsigned ones).
 - More agents with blocking hooks: Gemini CLI, Cursor, and GitHub Copilot CLI.
 - Edit a Claude Code command before allowing it (`updatedInput`).
-- "Agent finished" notifications using `Stop` hooks.
 - Approvals from your phone through an end-to-end encrypted relay.

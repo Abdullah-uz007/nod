@@ -25,6 +25,8 @@ const red = paint('31');
 const HOOK_SCRIPT = path.resolve(__dirname, '..', 'bridge', 'nod-hook.js');
 const NODE = setup.findNode() || process.execPath;
 
+const installBridge = () => setup.installBridge({ source: HOOK_SCRIPT });
+
 function codexCommand(script, args) {
   const short = setup.windowsShortPath;
   return setup.codexCommand({ script: short(script), node: short(NODE), args });
@@ -32,6 +34,7 @@ function codexCommand(script, args) {
 
 const STATE = {
   on: green('connected'),
+  partly: yellow('connected, but without finished cards: connect again'),
   outdated: yellow('needs reconnecting'),
   off: dim('not connected'),
 };
@@ -57,8 +60,13 @@ function reportChange(result, verb) {
 
 function connectClaude(config) {
   console.log(bold('\nClaude Code'));
-  const check = setup.claudeCheck({ script: setup.installCheck(), node: NODE });
-  const result = setup.installClaude({ port: config.port, token: config.token, timeoutSec: config.hookTimeoutSec, check });
+  const result = setup.installClaude({
+    port: config.port,
+    token: config.token,
+    timeoutSec: config.hookTimeoutSec,
+    check: setup.claudeCheck({ script: setup.installCheck(), node: NODE }),
+    report: setup.claudeReport({ script: installBridge(), node: NODE }),
+  });
   reportChange(result, 'Added the Nod hooks to');
   console.log(`  ${dim('Restart running Claude Code sessions to pick it up.')}`);
 }
@@ -66,13 +74,14 @@ function connectClaude(config) {
 function connectCodex() {
   console.log(bold('\nCodex'));
   const result = setup.installCodex({
-    command: codexCommand(setup.installBridge({ source: HOOK_SCRIPT })),
+    command: codexCommand(installBridge()),
     checkCommand: codexCommand(setup.installCheck(), `codex ${setup.CODEX_TIMEOUT_SEC}`),
+    reportCommand: codexCommand(installBridge(), 'finished codex'),
   });
   reportChange(result, 'Added the Nod hooks to');
   for (const warning of result.warnings) console.log(`  ${yellow('!')} ${warning}`);
   console.log(`  ${yellow('One more step:')} Codex runs a new hook only after you approve it.`);
-  console.log(`    Codex app: Settings → Hooks (or the "Review hooks" prompt), then trust both Nod hooks.`);
+  console.log(`    Codex app: Settings → Hooks (or the "Review hooks" prompt), then trust the Nod hooks.`);
   console.log(`    Codex CLI: run /hooks and trust them.`);
 }
 

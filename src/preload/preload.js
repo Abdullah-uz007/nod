@@ -21,8 +21,17 @@ contextBridge.exposeInMainWorld('nod', {
   onKeyboard(callback) {
     ipcRenderer.on('nod:keyboard', () => callback());
   },
+  onAway(callback) {
+    ipcRenderer.on('nod:away', (_event, away) => callback(Boolean(away)));
+  },
   decide(id, action, picks) {
     ipcRenderer.send('nod:decide', { id: String(id), action: String(action), picks });
+  },
+  close(id) {
+    ipcRenderer.send('nod:close', String(id));
+  },
+  openChat(id) {
+    ipcRenderer.send('nod:open', String(id));
   },
   shown(id) {
     ipcRenderer.send('nod:shown', String(id));

@@ -15,6 +15,7 @@ const {
   globalShortcut,
   ipcMain,
   nativeTheme,
+  powerMonitor,
   screen,
   session,
   shell,
@@ -25,9 +26,11 @@ const { loadConfig, saveConfig, configPath, POSITIONS, THEMES } = require('../co
 const { NodServer } = require('../core/server');
 const { Controller, ARM_MS } = require('../core/controller');
 const { followAnswer } = require('../core/transcript');
+const { Finished } = require('../core/finished');
+const { span } = require('../core/finish');
 const { cardBounds, WINDOW_WIDTH } = require('../core/layout');
 const { keyLabel } = require('../core/keys');
-const { demoPayloads } = require('../core/demo');
+const { demoPayloads, demoFinish, isDemo } = require('../core/demo');
 const { RuleStore, rulesPath } = require('../core/rules');
 const { History, historyPath } = require('../core/history');
 const { NodTray } = require('./tray');
@@ -48,6 +51,9 @@ const POSITION_LABELS = {
   'bottom-center': 'Bottom center',
 };
 const THEME_LABELS = { system: 'Match system', dark: 'Dark', light: 'Light' };
+const FINISHED_AFTER = [null, 60, 300, 0]; // seconds of work, for the tray menu
+const AWAY_SEC = 10; // no mouse and no keys for this long: you may not be looking
+const OPENING_MS = 2000; // for the agent's app to come up
 
 const log = (...args) => {
   if (DEBUG) console.log('[nod]', ...args);
@@ -60,6 +66,7 @@ if (process.env.NOD_HOME) app.setPath('userData', path.join(path.resolve(process
 let config;
 let server;
 let controller;
+let finished;
 let rules;
 let history;
 let panel = null;
@@ -71,6 +78,8 @@ let lastHeight = 0;
 let displayId = null;
 let serverError = null;
 let shortcuts = { allow: false, deny: false };
+let presence = null;
+let opening = false;
 let stopping = false;
 
 // ---------- the card window ----------
@@ -157,7 +166,7 @@ function showWindow() {
  * switched off for that moment, because otherwise the keyboard would come back to the card.
  */
 function returnKeyboard() {
-  if (!IS_WIN || !win?.isFocused()) return;
+  if (!IS_WIN || opening || !win?.isFocused()) return;
   const [x, y] = win.getPosition();
   win.setEnabled(false);
   try {
@@ -235,8 +244,9 @@ function rendererSettings() {
   };
 }
 
+/** Requests come first: an agent waits for those. */
 function pushState() {
-  send('nod:state', { cards: controller.cards(), settings: rendererSettings() });
+  send('nod:state', { cards: [...controller.cards(), ...finished.cards()], settings: rendererSettings() });
 }
 
 /** Messages count only if they come from our own page in our own window. */
@@ -256,7 +266,15 @@ function wireIpc() {
     if (fromCard(event)) onSize(Number(height) || 0);
   });
   ipcMain.on('nod:shown', (event, id) => {
-    if (fromCard(event)) controller.markShown(String(id));
+    if (!fromCard(event)) return;
+    controller.markShown(String(id));
+    finished.markShown(String(id));
+  });
+  ipcMain.on('nod:close', (event, id) => {
+    if (fromCard(event) && finished.close(String(id))) returnKeyboard();
+  });
+  ipcMain.on('nod:open', (event, id) => {
+    if (fromCard(event)) openChat(String(id));
   });
   ipcMain.on('nod:decide', (event, message) => {
     if (!fromCard(event) || !message || typeof message !== 'object') return;
@@ -271,7 +289,37 @@ function decide(id, action, picks) {
   return result;
 }
 
-// ---------- global shortcuts (only while a card is waiting) ----------
+// ---------- finished cards ----------
+
+/**
+ * Brings up a card's chat in the agent's own app. Windows lets that app come to the front only
+ * because you just clicked in the window that has the keyboard, so the card keeps it for now.
+ */
+function openChat(id) {
+  const closed = finished.close(id);
+  if (!closed) return;
+  if (!closed.link || isDemo(closed.link)) {
+    returnKeyboard();
+    return;
+  }
+  opening = true;
+  shell.openExternal(closed.link).catch((err) => log('could not open the chat', err.message));
+  setTimeout(() => {
+    opening = false;
+    returnKeyboard(); // only if the app didn't come up
+  }, OPENING_MS);
+}
+
+/** A finished card leaves after a while, but its time only runs while you're there to see it. */
+function watchPresence() {
+  clearInterval(presence);
+  if (!finished.size) return;
+  const look = () => send('nod:away', powerMonitor.getSystemIdleTime() >= AWAY_SEC);
+  look();
+  presence = setInterval(look, 1000);
+}
+
+// ---------- global shortcuts (only while a request is waiting) ----------
 
 /** A question needs more than a yes: the "allow" keys hand it the keyboard, the "deny" keys pass it on. */
 function onShortcut(action) {
@@ -324,8 +372,16 @@ function setUi(patch) {
 function setPaused(paused) {
   setUi({ paused });
   server.setPaused(paused);
-  if (paused) controller.releaseAll();
+  if (paused) {
+    controller.releaseAll();
+    finished.clear();
+  }
   tray.refresh();
+}
+
+function setFinishedAfter(sec) {
+  setUi({ finishedAfterSec: sec });
+  if (sec === null) finished.clear();
 }
 
 function setPosition(position) {
@@ -351,9 +407,10 @@ function setShortcuts(on) {
 /** Sends sample requests through the real server, exactly as an agent would. */
 function showDemo(names = DEMO_SEQUENCE) {
   const all = demoPayloads(process.platform);
-  names.forEach((name, i) => {
-    const demo = all.find((d) => d.name === name);
-    if (!demo) return;
+  const demos = names.map((name) => all.find((d) => d.name === name)).filter(Boolean);
+  // Your own setting decides whether finished cards come up, so the demo keeps to it.
+  if (config.ui.finishedAfterSec !== null) demos.push(demoFinish({ dir: app.getPath('temp') }));
+  demos.forEach((demo, i) => {
     setTimeout(() => {
       const body = JSON.stringify(demo.payload);
       const req = http.request(
@@ -361,7 +418,7 @@ function showDemo(names = DEMO_SEQUENCE) {
           host: '127.0.0.1',
           port: server.port,
           method: 'POST',
-          path: `/v1/hooks/${demo.agent}`,
+          path: `/v1/${demo.route || 'hooks'}/${demo.agent}`,
           agent: false,
           headers: {
             'Content-Type': 'application/json',
@@ -390,6 +447,7 @@ function trayStatus() {
 function agentItem(label, state, installed, connect, disconnect) {
   if (state === 'on') return { label: `${label}: connected`, type: 'checkbox', checked: true, click: disconnect };
   if (state === 'outdated') return { label: `${label}: reconnect`, type: 'checkbox', checked: false, click: connect };
+  if (state === 'partly') return { label: `${label}: reconnect for finished cards`, type: 'checkbox', checked: false, click: connect };
   if (!installed) return { label: `${label}: not found`, enabled: false };
   return { label: `Connect ${label}`, type: 'checkbox', checked: false, click: connect };
 }
@@ -459,6 +517,15 @@ function trayMenu() {
       })),
     },
     { label: 'Sound', type: 'checkbox', checked: config.ui.sound, click: (item) => (setUi({ sound: item.checked }), pushState()) },
+    {
+      label: 'Finished card',
+      submenu: [...new Set([...FINISHED_AFTER, config.ui.finishedAfterSec])].map((sec) => ({
+        label: sec === null ? 'Off' : sec ? `After ${span(sec * 1000)} of work` : 'Every time',
+        type: 'radio',
+        checked: config.ui.finishedAfterSec === sec,
+        click: () => setFinishedAfter(sec),
+      })),
+    },
     { label: 'Show what rules decide', type: 'checkbox', checked: config.ui.ruleToasts, click: (item) => setUi({ ruleToasts: item.checked }) },
     {
       label: `Shortcuts (${allowKey} allow, ${denyKey} deny)`,
@@ -585,6 +652,7 @@ async function start() {
     if (process.env.NOD_DEBUG_PAYLOADS) log('payload', JSON.stringify(payload));
   });
   server.on('cancel', ({ reason }) => log('cancel', reason));
+  server.on('finish', ({ agent, payload }) => log('finish', agent, payload.hook_event_name));
   rules = new RuleStore({ file: rulesPath() }).load();
   if (rules.error) log('rules', rules.error);
   rules.watch();
@@ -606,6 +674,11 @@ async function start() {
     updateShortcuts();
     pushState();
     tray?.refresh();
+  });
+  finished = new Finished({ server, after: () => config.ui.finishedAfterSec });
+  finished.on('change', () => {
+    watchPresence();
+    pushState();
   });
 
   wireIpc();
@@ -665,6 +738,9 @@ if (DEBUG) {
     rules: () => rules.list(),
     addRule: (rule) => rules.add(rule),
     history: () => history.list(),
+    // The test plays your part here: whether you're there, and what a link opens.
+    powerMonitor,
+    shell,
   };
 }
 
@@ -678,6 +754,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', (event) => {
     globalShortcut.unregisterAll();
     rules?.close();
+    finished?.dispose();
     if (stopping || !server) return;
     // Hand every waiting request back to its agent before the server closes.
     event.preventDefault();

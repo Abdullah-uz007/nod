@@ -1,7 +1,9 @@
 'use strict';
 
-// Adds and removes Nod's two hooks in each agent's config: PermissionRequest brings the
-// agent's questions to the card, and PreToolUse checks your rules before every action.
+// Adds and removes Nod's hooks in each agent's config: PermissionRequest brings the agent's
+// questions to the card, PreToolUse checks your rules before every action, and Stop tells Nod
+// that the agent has finished. (Claude Code has a second one, StopFailure, for when an error
+// ended the work.)
 //
 // Rules this module follows:
 // - Back up a file before changing it, and never touch a file it can't parse.
@@ -18,8 +20,11 @@ const { bundle } = require('./bundle');
 
 const STATUS_MESSAGE = 'Waiting for your answer in Nod';
 const CHECK_MESSAGE = 'Checking your Nod rules';
+const FINISHED_MESSAGE = 'Telling Nod it has finished';
+const FINISHED_SEC = 10; // Nod answers at once
+const FINISHED = { claude: ['Stop', 'StopFailure'], codex: ['Stop'] };
 const CLAUDE_URL_RE = /^http:\/\/(127\.0\.0\.1|localhost):\d+\/v1\/hooks\/claude$/;
-const CODEX_CMD_RE = /nod-hook\.js/;
+const BRIDGE_RE = /nod-hook\.js/;
 const CHECK_RE = /nod-rules\.js/;
 
 function isObj(v) {
@@ -174,11 +179,37 @@ function dropHooks(hooks, event, isOurs) {
   return removed;
 }
 
+/** Whether what an installed hook runs is still there. */
+function runs(handler) {
+  const args = Array.isArray(handler.args) ? handler.args.map(String) : [];
+  const script = args.find((a) => /nod-(?:hook|rules)\.js$/.test(a)) || scriptIn(commandOf(handler));
+  if (!script || ![script, fromCmd(script)].some((file) => fs.existsSync(file))) return false;
+  return !args.length || !path.isAbsolute(handler.command) || fs.existsSync(handler.command);
+}
+
+/** Whether Nod hears when an agent has finished. */
+function reportsFinish(agent, hooks) {
+  return FINISHED[agent].every((event) => findOurs(hooks[event], isNodBridge).some(({ handler }) => runs(handler)));
+}
+
 function applyChange(file, exists, before, next) {
   if (same(before, next)) return { file, changed: false, backup: null };
   const bk = exists ? backup(file) : null;
   writeJson(file, next);
   return { file, changed: true, backup: bk };
+}
+
+// What a hook runs: Claude Code has a program and its arguments, Codex a command.
+const commandOf = (h) => [h.command, ...(Array.isArray(h.args) ? h.args : [])].join(' ');
+
+/** Nod's rule check in either agent's config. */
+function isNodCheck(h) {
+  return isObj(h) && h.type === 'command' && CHECK_RE.test(commandOf(h));
+}
+
+/** Nod's bridge in either agent's config. It brings Codex's questions, and tells Nod when an agent has finished. */
+function isNodBridge(h) {
+  return isObj(h) && h.type === 'command' && BRIDGE_RE.test(commandOf(h));
 }
 
 // ---------- Claude Code ----------
@@ -197,34 +228,44 @@ function claudeHandler({ port, token, timeoutSec = 600 }) {
   };
 }
 
-/** Nod's rule check in either agent's config: Claude Code's program and arguments, or Codex's command. */
-function isNodCheck(h) {
-  return isObj(h) && h.type === 'command' && CHECK_RE.test([h.command, ...(Array.isArray(h.args) ? h.args : [])].join(' '));
-}
-
 /**
- * How Claude Code starts the rule check: a program and its arguments, with no shell between.
+ * How Claude Code starts one of Nod's scripts: a program and its arguments, with no shell between.
  * @param {object} o
- * @param {string} o.script       Absolute path to nod-rules.js
+ * @param {string} o.script       Absolute path to nod-hook.js or nod-rules.js
+ * @param {string[]} [o.words]    What the script gets
  * @param {string} o.node         Absolute path to a Node-compatible runtime
  * @param {boolean} [o.runAsNode] Set when `node` is the packaged Nod app (Electron) itself
  */
-function claudeCheck({ script, node, runAsNode = false, platform = process.platform }) {
-  // "block": if the check can't run, the action doesn't either.
-  if (!runAsNode) return { command: node, args: [script, 'claude'], onFailure: 'block' };
-  // Nod's own runtime needs a variable set, which these programs do. Without "block", because
-  // removing the app would otherwise leave Claude Code unable to do anything.
+function claudeCommand({ script, words = ['claude'], node, runAsNode = false, platform = process.platform }) {
+  if (!runAsNode) return { command: node, args: [script, ...words] };
+  // Nod's own runtime needs a variable set, which these programs do.
   if (platform === 'win32') {
     // Claude Code puts quotes around arguments with spaces, so each path is an argument of its own.
     const word = (file) => (/\s/.test(file) ? file : forCmd(file));
-    const args = ['/d', '/c', 'set', 'ELECTRON_RUN_AS_NODE=1&&', word(node), word(script), 'claude'];
+    const args = ['/d', '/c', 'set', 'ELECTRON_RUN_AS_NODE=1&&', word(node), word(script), ...words];
     return { command: comspec(), args };
   }
-  return { command: '/usr/bin/env', args: ['ELECTRON_RUN_AS_NODE=1', node, script, 'claude'] };
+  return { command: '/usr/bin/env', args: ['ELECTRON_RUN_AS_NODE=1', node, script, ...words] };
 }
 
-function installClaude({ env = process.env, port, token, timeoutSec = 600, check }) {
-  if (!port || !token || !check) throw new Error('installClaude needs a port, a token and the rule check');
+/** The rule check's command. "block": if the check can't run, the action doesn't either. */
+function claudeCheck(o) {
+  // Not with Nod's own runtime: removing the app would leave Claude Code unable to do anything.
+  return { ...claudeCommand(o), ...(!o.runAsNode && { onFailure: 'block' }) };
+}
+
+/** What Claude Code runs when it has finished. */
+function claudeReport(o) {
+  return claudeCommand({ ...o, words: ['finished', 'claude'] });
+}
+
+/**
+ * @param {object} o
+ * @param {object} o.check   What runs the rule check (see claudeCheck)
+ * @param {object} o.report  What tells Nod that Claude Code has finished (see claudeReport)
+ */
+function installClaude({ env = process.env, port, token, timeoutSec = 600, check, report }) {
+  if (!port || !token || !check || !report) throw new Error('installClaude needs a port, a token and both commands');
   const file = claudeSettingsPath(env);
   const { exists, data } = readJson(file);
   const next = structuredClone(data);
@@ -233,8 +274,10 @@ function installClaude({ env = process.env, port, token, timeoutSec = 600, check
   next.hooks.PermissionRequest = placeGroup(next.hooks.PermissionRequest, isNodClaude, card);
   const rules = { matcher: '*', hooks: [{ type: 'command', ...check, timeout: 30 }] };
   next.hooks.PreToolUse = placeGroup(next.hooks.PreToolUse, isNodCheck, rules);
+  const finished = { matcher: '*', hooks: [{ type: 'command', ...report, timeout: FINISHED_SEC }] };
+  for (const event of FINISHED.claude) next.hooks[event] = placeGroup(next.hooks[event], isNodBridge, finished);
   const result = applyChange(file, exists, data, next);
-  if (result.changed) forgetCheck('claude', env);
+  if (!same(data.hooks?.PreToolUse, next.hooks.PreToolUse)) forgetCheck('claude', env);
   return result;
 }
 
@@ -243,7 +286,8 @@ function uninstallClaude({ env = process.env } = {}) {
   const { exists, data } = readJson(file);
   if (!exists || !isObj(data.hooks)) return { file, changed: false, backup: null };
   const next = structuredClone(data);
-  const removed = dropHooks(next.hooks, 'PermissionRequest', isNodClaude) + dropHooks(next.hooks, 'PreToolUse', isNodCheck);
+  let removed = dropHooks(next.hooks, 'PermissionRequest', isNodClaude) + dropHooks(next.hooks, 'PreToolUse', isNodCheck);
+  for (const event of FINISHED.claude) removed += dropHooks(next.hooks, event, isNodBridge);
   if (removed && !Object.keys(next.hooks).length) delete next.hooks;
   return applyChange(file, exists, data, next);
 }
@@ -253,15 +297,10 @@ function forgetCheck(agent, env) {
   fs.rmSync(checkedPath(nodHome(env), agent), { force: true });
 }
 
-/** Whether what an installed rule check runs is still there. */
-function checkWorks(handler) {
-  const args = Array.isArray(handler.args) ? handler.args.map(String) : [];
-  const script = args.find((a) => /nod-rules\.js$/.test(a)) || scriptIn([handler.command, ...args].join(' '));
-  if (!script || ![script, fromCmd(script)].some((file) => fs.existsSync(file))) return false;
-  return !args.length || !path.isAbsolute(handler.command) || fs.existsSync(handler.command);
-}
-
-/** 'on' (matches this Nod), 'outdated' (another port or token, or no working rule check), or 'off'. */
+/**
+ * 'on' (matches this Nod), 'partly' (only the hooks that report a finish are missing or broken),
+ * 'outdated' (another port or token, or no working rule check), or 'off'.
+ */
 function statusClaude({ env = process.env, port, token, timeoutSec = 600 } = {}) {
   let data;
   try {
@@ -275,7 +314,8 @@ function statusClaude({ env = process.env, port, token, timeoutSec = 600 } = {})
   if (!cards.length && !checks.length) return 'off';
   const wanted = claudeHandler({ port, token, timeoutSec });
   const current = cards.some((o) => o.handler.url === wanted.url && same(o.handler.headers, wanted.headers));
-  return current && checks.some((o) => checkWorks(o.handler)) ? 'on' : 'outdated';
+  if (!current || !checks.some((o) => runs(o.handler))) return 'outdated';
+  return reportsFinish('claude', hooks) ? 'on' : 'partly';
 }
 
 // ---------- Codex ----------
@@ -323,7 +363,8 @@ const PLAIN = /^[\p{L}\p{N}\\/:._~+-]+$/u;
  * PowerShell on Windows, or cmd.exe when it knows none, and the user's shell on macOS and Linux.
  * @param {object} o
  * @param {string} o.script     Absolute path to nod-hook.js or nod-rules.js
- * @param {string} [o.args]     What the script gets: the agent, and for the rule check its time limit
+ * @param {string} [o.args]     What the script gets: the agent, "finished codex" when it reports a
+ *   finish, or for the rule check the agent and its time limit
  * @param {string} o.node       Absolute path to a Node-compatible runtime
  * @param {boolean} [o.runAsNode] Set when `node` is the packaged Nod app (Electron) itself
  */
@@ -343,10 +384,6 @@ function codexCommand({ script, args = 'codex', node, runAsNode = false, platfor
   ];
   // `&&` right after a value keeps the space out of it.
   return `${comspec()} /d /c "${steps.join('&& ')}"`;
-}
-
-function isNodCodex(h) {
-  return isObj(h) && h.type === 'command' && typeof h.command === 'string' && CODEX_CMD_RE.test(h.command);
 }
 
 function codexHandler({ command, timeoutSec = 600, statusMessage = STATUS_MESSAGE }) {
@@ -371,18 +408,26 @@ function codexWarnings(env) {
   return warnings;
 }
 
-function installCodex({ env = process.env, command, checkCommand }) {
-  if (!command || !checkCommand) throw new Error('installCodex needs the commands for both hooks');
+/**
+ * @param {object} o
+ * @param {string} o.command        What brings questions to the card
+ * @param {string} o.checkCommand   What runs the rule check
+ * @param {string} o.reportCommand  What tells Nod that Codex has finished
+ */
+function installCodex({ env = process.env, command, checkCommand, reportCommand }) {
+  if (!command || !checkCommand || !reportCommand) throw new Error('installCodex needs all three commands');
   const file = codexHooksPath(env);
   const { exists, data } = readJson(file);
   const next = structuredClone(data);
   next.hooks = isObj(next.hooks) ? next.hooks : {};
   const card = { matcher: '*', hooks: [codexHandler({ command, timeoutSec: CODEX_TIMEOUT_SEC })] };
-  next.hooks.PermissionRequest = placeGroup(next.hooks.PermissionRequest, isNodCodex, card);
+  next.hooks.PermissionRequest = placeGroup(next.hooks.PermissionRequest, isNodBridge, card);
   const rules = { matcher: '*', hooks: [codexHandler({ command: checkCommand, timeoutSec: CODEX_TIMEOUT_SEC, statusMessage: CHECK_MESSAGE })] };
   next.hooks.PreToolUse = placeGroup(next.hooks.PreToolUse, isNodCheck, rules);
+  const finished = { matcher: '*', hooks: [codexHandler({ command: reportCommand, timeoutSec: FINISHED_SEC, statusMessage: FINISHED_MESSAGE })] };
+  for (const event of FINISHED.codex) next.hooks[event] = placeGroup(next.hooks[event], isNodBridge, finished);
   const result = applyChange(file, exists, data, next);
-  if (result.changed) forgetCheck('codex', env);
+  if (!same(data.hooks?.PreToolUse, next.hooks.PreToolUse)) forgetCheck('codex', env);
   return { ...result, warnings: codexWarnings(env), needsTrust: result.changed };
 }
 
@@ -391,21 +436,21 @@ function uninstallCodex({ env = process.env } = {}) {
   const { exists, data } = readJson(file);
   if (!exists || !isObj(data.hooks)) return { file, changed: false, backup: null };
   const next = structuredClone(data);
-  dropHooks(next.hooks, 'PermissionRequest', isNodCodex);
   dropHooks(next.hooks, 'PreToolUse', isNodCheck);
+  for (const event of ['PermissionRequest', ...FINISHED.codex]) dropHooks(next.hooks, event, isNodBridge);
   return applyChange(file, exists, data, next);
 }
 
 // ---------- the bridge copy ----------
 
-/** Where the Codex hook's copy of the bridge script lives. */
+/** Where the hooks' copy of the bridge script lives. */
 function installedBridgePath(env = process.env) {
   return path.join(nodHome(env), 'bridge', 'nod-hook.js');
 }
 
 /**
- * Copies the bridge script into Nod's own folder and returns the copy's path. The Codex hook
- * runs this copy, so its command stays the same when Nod updates or the project moves. That
+ * Copies the bridge script into Nod's own folder and returns the copy's path. The hooks run
+ * this copy, so their command stays the same when Nod updates or the project moves. That
  * matters because Codex ties its trust to the exact command.
  */
 function installBridge({ source, env = process.env }) {
@@ -473,8 +518,8 @@ function scriptIn(command) {
 }
 
 /**
- * 'on', 'outdated' or 'off'. With the commands, 'on' means exactly those are installed.
- * Without them, 'on' means both Nod hooks are installed and the scripts they run still exist.
+ * 'on', 'partly', 'outdated' or 'off', like statusClaude. With the commands, 'on' means exactly
+ * those are installed. Without them, 'on' means that the scripts Nod's hooks run still exist.
  */
 function statusCodex({ env = process.env, command, checkCommand } = {}) {
   let data;
@@ -484,12 +529,12 @@ function statusCodex({ env = process.env, command, checkCommand } = {}) {
     return 'off';
   }
   const hooks = isObj(data.hooks) ? data.hooks : {};
-  const cards = findOurs(hooks.PermissionRequest, isNodCodex);
+  const cards = findOurs(hooks.PermissionRequest, isNodBridge);
   const checks = findOurs(hooks.PreToolUse, isNodCheck);
   if (!cards.length && !checks.length) return 'off';
-  const works = (found, wanted) =>
-    found.some(({ handler }) => (wanted ? handler.command === wanted : fs.existsSync(scriptIn(handler.command) || '')));
-  return works(cards, command) && works(checks, checkCommand) ? 'on' : 'outdated';
+  const works = (found, wanted) => found.some(({ handler }) => (wanted ? handler.command === wanted : runs(handler)));
+  if (!works(cards, command) || !works(checks, checkCommand)) return 'outdated';
+  return reportsFinish('codex', hooks) ? 'on' : 'partly';
 }
 
 module.exports = {
@@ -505,6 +550,7 @@ module.exports = {
   CODEX_TIMEOUT_SEC,
   claudeHandler,
   claudeCheck,
+  claudeReport,
   installClaude,
   uninstallClaude,
   statusClaude,
@@ -522,6 +568,6 @@ module.exports = {
   checkedAt,
   refreshBridge,
   isNodClaude,
-  isNodCodex,
+  isNodBridge,
   isNodCheck,
 };
