@@ -28,6 +28,9 @@ const SCENES = [
   { file: 'hero-light.png', theme: 'light', demos: ['claude-bash', 'codex-patch'] },
   { file: 'claude-command-dark.png', theme: 'dark', demos: ['claude-bash'] },
   { file: 'claude-command-light.png', theme: 'light', demos: ['claude-bash'] },
+  { file: 'claude-question-dark.png', theme: 'dark', demos: ['claude-question'] },
+  // The first question is answered, and the second has two answers ticked.
+  { file: 'claude-questions-light.png', theme: 'light', demos: ['claude-questions'], choose: [0, 0, 2] },
   { file: 'claude-edit-dark.png', theme: 'dark', demos: ['claude-edit'] },
   { file: 'codex-patch-dark.png', theme: 'dark', demos: ['codex-patch'] },
   { file: 'codex-patch-light.png', theme: 'light', demos: ['codex-patch'] },
@@ -91,6 +94,11 @@ function shoot(scene) {
 
     async function capture() {
       try {
+        ipcMain.removeListener('nod:size', onSize);
+        for (const option of scene.choose || []) {
+          await win.webContents.executeJavaScript(`document.querySelectorAll('.question:not([inert]) .option')[${option}].click()`);
+          await new Promise((r) => setTimeout(r, 600));
+        }
         const dbg = win.webContents.debugger;
         dbg.attach('1.3');
         await dbg.sendCommand('Emulation.setDeviceMetricsOverride', {

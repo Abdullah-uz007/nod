@@ -8,6 +8,7 @@ const http = require('node:http');
 const path = require('node:path');
 const {
   app,
+  BaseWindow,
   BrowserWindow,
   Menu,
   dialog,
@@ -39,7 +40,7 @@ const PRELOAD = path.join(ROOT, 'src', 'preload', 'preload.js');
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 const DEBUG = Boolean(process.env.NOD_DEBUG);
-const DEMO_SEQUENCE = ['claude-bash', 'codex-patch', 'codex-push'];
+const DEMO_SEQUENCE = ['claude-bash', 'claude-question', 'codex-patch', 'codex-push'];
 const POSITION_LABELS = {
   'top-right': 'Top right',
   'top-center': 'Top center',
@@ -149,8 +150,26 @@ function showWindow() {
   send('nod:visible', true);
 }
 
+/**
+ * A click on the card gives it the keyboard, and your app should get it back once you've answered.
+ * Windows leaves the keyboard with a window even when it hides. Only when a window closes does it
+ * go back to the one before. So a tiny window, too small to see, opens and closes. The card is
+ * switched off for that moment, because otherwise the keyboard would come back to the card.
+ */
+function returnKeyboard() {
+  if (!IS_WIN || !win?.isFocused()) return;
+  const [x, y] = win.getPosition();
+  win.setEnabled(false);
+  try {
+    new BaseWindow({ x, y, width: 1, height: 1, frame: false, transparent: true, skipTaskbar: true, type: 'toolbar' }).destroy();
+  } finally {
+    win.setEnabled(true);
+  }
+}
+
 function hideWindow() {
   if (!win || !visible) return;
+  returnKeyboard();
   win.hide();
   visible = false;
   send('nod:visible', false);
@@ -211,6 +230,8 @@ function rendererSettings() {
       deny: shortcuts.deny ? keyLabel(config.ui.denyKey) : null,
     },
     armMs: ARM_MS,
+    // A card with long questions scrolls before it outgrows your smallest screen.
+    room: Math.min(...screen.getAllDisplays().map((display) => display.workArea.height)),
   };
 }
 
@@ -239,24 +260,34 @@ function wireIpc() {
   });
   ipcMain.on('nod:decide', (event, message) => {
     if (!fromCard(event) || !message || typeof message !== 'object') return;
-    decide(String(message.id), String(message.action));
+    decide(String(message.id), String(message.action), message.picks);
   });
 }
 
-function decide(id, action) {
-  const result = controller.decide(id, action);
+function decide(id, action, picks) {
+  const result = controller.decide(id, action, picks);
   log('decide', action, result);
+  if (result.ok) returnKeyboard();
   return result;
 }
 
 // ---------- global shortcuts (only while a card is waiting) ----------
 
+/** A question needs more than a yes: the "allow" keys hand it the keyboard, the "deny" keys pass it on. */
+function onShortcut(action) {
+  const top = controller.top();
+  if (!top) return;
+  if (!top.card.questions) decide(top.id, action);
+  else if (action === 'deny') decide(top.id, 'defer');
+  else if (top.shownAt) {
+    win.focus();
+    send('nod:keyboard');
+  }
+}
+
 function register(accelerator, action) {
   try {
-    return globalShortcut.register(accelerator, () => {
-      const top = controller.top();
-      if (top) decide(top.id, action);
-    });
+    return globalShortcut.register(accelerator, () => onShortcut(action));
   } catch {
     return false;
   }
@@ -514,7 +545,7 @@ async function welcome() {
     message: `${brand.name} is running in your ${place}`,
     detail:
       'When Claude Code or Codex needs your permission, a card pops up on whatever screen you are working on. ' +
-      'Allow or deny it there, without switching windows.\n\n' +
+      'Allow or deny it there, without switching windows. If Claude asks you to choose something, you answer on the card too.\n\n' +
       `Connect an agent to start. You can do this any time from the ${place} icon.`,
     buttons: options.map((o) => o.label),
     defaultId: 0,
@@ -627,6 +658,8 @@ if (DEBUG) {
       return Boolean(item);
     },
     status: () => trayStatus(),
+    shortcut: (action) => onShortcut(action),
+    hasKeyboard: () => win.isFocused(),
     connect: () => ({ claude: agents.installClaude(config), codex: agents.installCodex() }),
     openPanel: () => panel.open(),
     rules: () => rules.list(),

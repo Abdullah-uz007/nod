@@ -16,7 +16,7 @@ Nod is a personal project, so replies are best effort, but security reports come
 
 ## In scope
 
-- Anything that lets someone or something other than the person at the keyboard approve a request: a web page, another user account on the machine, or a crafted agent payload.
+- Anything that lets someone or something other than the person at the keyboard approve a request or answer a question: a web page, another user account on the machine, or a crafted agent payload.
 - Getting around the token, `Origin`, or `Host` checks.
 - Script or HTML injection in the card through text an agent sends.
 - Ways to make Nod hang an agent, or approve when it should fall back to the agent's own prompt.

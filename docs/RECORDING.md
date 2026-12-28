@@ -14,7 +14,7 @@ Tips for a clean screen recording or GIF of Nod, for a pull request, a post, or 
 
 ## Make cards appear
 
-**Without an agent:** `npm run demo` sends three sample requests to the running app.
+**Without an agent:** `npm run demo` sends four samples to the running app: a command, a question, a patch from Codex and a risky push.
 
 ```sh
 npm run demo -- --list                              # every sample
@@ -22,6 +22,8 @@ npm run demo -- claude-edit codex-push --gap 3000   # pick samples, 3 s apart
 ```
 
 **With a real agent:** open Claude Code or Codex in a scratch repository, in a mode that asks before acting. That's **Manual** mode in Claude Code (its terminal and VS Code sessions start in Auto), or **Approve for me** in the Codex app (not Full access or Ask for approval). Ask for something that needs your OK. Commands that need the internet are the surest, because Codex's sandbox blocks the network: "run git ls-remote https://github.com/openai/codex HEAD", "install zod and add a schema for the signup form", or "commit this and push it". Then switch to another app, and the card shows up there.
+
+**For a question,** tell Claude Code to ask you: "ask me which layout I want before you start". Its options show up on the card, and a click on one sends your answer.
 
 **In a mode that doesn't ask:** add an always-ask rule for `git push*` in **History & rules**, let the agent run in Auto mode or with Full access, and ask it to push. Everything else runs by itself, and the push brings up the card.
 

@@ -513,6 +513,8 @@ class RuleStore extends EventEmitter {
   }
 
   evaluate(card) {
+    // Rules are about actions. A question does nothing by itself, so it always comes to you.
+    if (card.questions) return { action: 'ask', rule: null };
     if (this.error) return { action: 'ask', rule: BROKEN_FILE };
     return evaluate(protectedRules(this.rules, path.dirname(this.file)), card);
   }

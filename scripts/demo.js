@@ -4,7 +4,7 @@
 // Sends sample permission requests to a running Nod, exactly like an agent would, and prints
 // what you answered. Good for trying Nod out, and for recording a demo.
 //
-//   npm run demo                         three cards: a command, a Codex patch, a risky push
+//   npm run demo                         four cards: a command, a question, a Codex patch, a risky push
 //   npm run demo -- codex-push           just one (see --list for names)
 //   npm run demo -- --all                every sample
 //   npm run demo -- --gap 2000           wait 2 s between cards (default 600 ms)
@@ -15,7 +15,7 @@ const { loadConfig } = require('../src/core/config');
 const { demoPayloads } = require('../src/core/demo');
 const { normalize } = require('../src/core/normalize');
 
-const DEFAULT = ['claude-bash', 'codex-patch', 'codex-push'];
+const DEFAULT = ['claude-bash', 'claude-question', 'codex-patch', 'codex-push'];
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code) => (s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : String(s));
 const dim = paint('2');
@@ -54,6 +54,8 @@ function describe({ status, text }) {
   if (status !== 200) return red(`error ${status}`);
   if (!text) return yellow('passed back to the agent');
   const decision = JSON.parse(text).hookSpecificOutput?.decision || {};
+  const answers = decision.updatedInput?.answers;
+  if (answers) return green(`answered: ${Object.values(answers).join(' / ')}`);
   if (decision.behavior === 'allow') return green(decision.updatedPermissions ? 'always allowed' : 'allowed');
   if (decision.behavior === 'deny') return red('denied');
   return text;

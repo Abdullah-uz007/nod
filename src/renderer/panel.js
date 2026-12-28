@@ -19,6 +19,7 @@
     allowed: { label: 'Allowed', tone: 'ok' },
     always: { label: 'Always allowed', tone: 'ok' },
     denied: { label: 'Denied', tone: 'no' },
+    answered: { label: 'Answered', tone: 'ok' },
     'rule-allowed': { label: 'Allowed by rule', tone: 'ok' },
     'rule-denied': { label: 'Blocked by rule', tone: 'no' },
     deferred: { label: 'Passed to agent', tone: 'muted' },
@@ -137,7 +138,8 @@
     if (e.project) meta.append(el('span', 'sep', '·'), el('span', 'project', e.project));
     meta.append(el('span', 'sep', '·'), el('span', 'kind', e.title));
     if (e.risk && e.risk !== 'none') meta.append(el('span', `risk ${e.risk}`, e.risk === 'danger' ? 'Risky' : 'Careful'));
-    const subject = el('code', 'subject', e.subject);
+    const question = e.kind === 'question';
+    const subject = question ? el('div', 'subject words', e.subject) : el('code', 'subject', e.subject);
     subject.title = e.subject;
     what.append(meta, subject);
     if (e.risk && e.risk !== 'none' && e.reasons && e.reasons.length) what.append(el('div', 'reasons', e.reasons.join(' · ')));
@@ -151,9 +153,12 @@
     const by = e.by === 'rule' && e.rule ? `rule ${e.rule.pattern}` : [BY[e.by], seconds].filter(Boolean).join(' · ');
     result.append(el('span', 'by', by));
 
+    row.append(whenBox, what, result);
+    // Rules are about what agents do, so there are none for questions.
+    if (question) return row;
     const actions = el('div', 'actions');
     actions.append(...Object.keys(ACTIONS).map((a) => smallButton(`${ACTIONS[a].label}…`, () => ruleFrom(e, a))));
-    row.append(whenBox, what, result, actions);
+    row.append(actions);
     return row;
   }
 
@@ -163,11 +168,14 @@
     list.replaceChildren(...rows.slice(0, 500).map(historyRow));
     const all = state.history;
     const count = (test) => all.filter(test).length;
-    $('#stats').textContent = all.length
-      ? `${all.length} request${all.length === 1 ? '' : 's'}: ${count((e) => ['allowed', 'always', 'rule-allowed'].includes(e.outcome))} allowed, ${count((e) =>
-          ['denied', 'rule-denied'].includes(e.outcome),
-        )} denied, ${count((e) => e.by === 'rule')} answered by rules.`
-      : '';
+    const answered = count((e) => e.outcome === 'answered');
+    const counts = [
+      `${count((e) => ['allowed', 'always', 'rule-allowed'].includes(e.outcome))} allowed`,
+      `${count((e) => ['denied', 'rule-denied'].includes(e.outcome))} denied`,
+      ...(answered ? [`${answered} answered`] : []),
+      `${count((e) => e.by === 'rule')} decided by rules`,
+    ];
+    $('#stats').textContent = all.length ? `${all.length} request${all.length === 1 ? '' : 's'}: ${counts.join(', ')}.` : '';
     const empty = $('#history-empty');
     empty.hidden = rows.length > 0;
     if (!all.length) {

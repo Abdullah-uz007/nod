@@ -36,7 +36,7 @@ While you work, keep your real settings out of it by pointing these at scratch f
 | `npm test` | Unit and integration tests. They take seconds and use temporary folders. |
 | `npm run e2e` | Starts the real app with throwaway settings and clicks through it. Run it when you change `src/main` or `src/renderer`. To test a packaged build instead, set `NOD_E2E_APP` to its executable, such as `dist/win-unpacked/Nod.exe`. |
 | `npm run screenshots` | Re-renders every card into `docs/images`. If you change how cards look, include before and after images in your pull request. |
-| `node scripts/verify-rules.js` | Runs the real Claude Code and Codex and checks that rules hold in every mode. No account needed: a stand-in model on your computer asks for one harmless action. Run it when you change the rules or the hooks, and after an agent updates. |
+| `node scripts/verify-rules.js` | Runs the real Claude Code and Codex and checks that rules hold in every mode, and that answers to Claude Code's questions arrive. No account needed: a stand-in model on your computer asks for one harmless action. Run it when you change the rules, the questions or the hooks, and after an agent updates. `--only question` runs only the checks with that word in their name. |
 | `node scripts/verify-claude.js` | A live check of a real request from your installed Claude Code. It denies everything it's asked, and uses a little of your Claude usage. |
 
 ## Project layout
@@ -47,6 +47,7 @@ src/core/server.js        Local HTTP server: auth, long-poll, hang-up detection
 src/core/normalize.js     Turns each agent's payload into one card model
 src/core/risk.js          Plain-language warnings for risky actions
 src/core/decisions.js     Each agent's exact response JSON
+src/core/questions.js     Reads Claude Code's questions, and builds the answers it expects
 src/core/controller.js    The queue, and the rules for answering it
 src/core/rules.js         Never-allow, always-ask and allow rules for every agent
 src/core/shell*.js        Reads a shell command: what it runs, changes, reads and visits

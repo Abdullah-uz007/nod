@@ -7,7 +7,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { isDeepStrictEqual } = require('node:util');
 
 const AT_ONCE = 4 * 1024 * 1024; // bytes: how far back it looks, and how much it reads in one go
 
@@ -22,9 +21,12 @@ function transcriptOf({ transcript_path: file, agent_id: subagent }) {
 }
 
 /** Hooks see what the transcript has, but with full paths, and sometimes with defaults filled in. */
-function sameInput(written, seen) {
-  const same = (key, a, b) => (/path$/.test(key) ? path.basename(String(a)) === path.basename(String(b)) : isDeepStrictEqual(a, b));
-  return Object.entries(written || {}).every(([key, value]) => same(key, value, (seen || {})[key]));
+function sameInput(written, seen, key = '') {
+  if (written === null || typeof written !== 'object') {
+    return /path$/.test(key) ? path.basename(String(written)) === path.basename(String(seen)) : written === seen;
+  }
+  if (seen === null || typeof seen !== 'object' || written.length !== seen.length) return false;
+  return Object.entries(written).every(([name, value]) => sameInput(value, seen[name], name));
 }
 
 /**

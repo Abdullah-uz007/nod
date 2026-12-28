@@ -13,7 +13,8 @@
 
   const OUTCOMES = {
     allowed: { tone: 'ok', icon: 'check', text: () => 'Allowed', sub: (agent) => `${agent} is continuing` },
-    always: { tone: 'ok', icon: 'check', text: () => 'Always allowed', sub: (agent, hint) => hint || "Won't ask again" },
+    always: { tone: 'ok', icon: 'check', text: () => 'Always allowed', sub: (_agent, card) => card.alwaysHint || "Won't ask again" },
+    answered: { tone: 'ok', icon: 'check', text: () => 'Answer sent', sub: (_agent, card) => card.said },
     denied: { tone: 'deny', icon: 'x', text: () => 'Denied', sub: (agent) => `${agent} will try another way` },
     deferred: { tone: 'neutral', icon: 'back', text: (agent) => `Passed to ${agent}`, sub: () => 'Answer it there' },
     elsewhere: { tone: 'neutral', icon: 'check', text: (agent) => `Handled in ${agent}` },
@@ -21,7 +22,7 @@
       tone: 'neutral',
       icon: 'clock',
       text: () => 'Timed out',
-      sub: (agent, _hint, held) => (held ? `${agent} didn't run it` : `${agent} will ask you directly`),
+      sub: (agent, _card, held) => (held ? `${agent} didn't run it` : `${agent} will ask you directly`),
     },
   };
 
@@ -34,6 +35,8 @@
   };
   let cards = [];
   let shownId = null;
+  let turnedTo = null; // the card you clicked on, or reached with the keyboard
+  let asking = null; // the questions on the card, if it has any
   let busy = false;
   let pendingState = null;
   let armTimer = 0;
@@ -306,6 +309,58 @@
     }
   }
 
+  /** What the card is about: a symbol, the title and, below it, one more line if there is one. */
+  function titleRow(kindIcon, id, title, sub) {
+    const row = el('div', 'title-row');
+    const kind = el('div', 'kind');
+    kind.append(icon(kindIcon, 17));
+    const titles = el('div', 'titles');
+    const heading = el('h1', 'title');
+    heading.append(title);
+    heading.id = `t-${id}`;
+    titles.append(heading);
+    if (sub) {
+      const summary = el('p', 'summary', sub);
+      summary.id = `d-${id}`;
+      titles.append(summary);
+    } else {
+      row.classList.add('solo');
+    }
+    row.append(kind, titles);
+    return row;
+  }
+
+  /** A request: what the agent wants to do, and your yes or no. */
+  function buildRequest(card, root) {
+    const body = el('div', 'body');
+    const sub = card.summary || (card.via ? `via ${card.via}` : null);
+    body.append(titleRow(card.kind, card.id, card.title, sub));
+    if (sub) root.setAttribute('aria-describedby', `d-${card.id}`);
+    const detail = buildDetail(card.detail);
+    if (detail) body.append(detail);
+    const risk = riskBlock(card.risk);
+    if (risk) body.append(risk);
+    const rule = ruleBlock(card.rule);
+    if (rule) body.append(rule);
+
+    const keys = settings.shortcuts || {};
+    const actions = el('div', 'actions');
+    actions.append(
+      button('btn btn-deny', 'Deny', keys.deny, () => act('deny')),
+      button('btn btn-allow', card.risk.level === 'danger' ? 'Allow anyway' : 'Allow', keys.allow, () => act('allow')),
+    );
+    root.append(body, actions);
+  }
+
+  /** A question: what you can answer. It's in questions.js. */
+  function buildQuestions(card, root) {
+    const send = (picks, said) => {
+      root.dataset.said = said;
+      act('answer', picks);
+    };
+    return window.NodQuestions.build(card, root, { el, button, titleRow, announce, send });
+  }
+
   function buildCard(card, total) {
     const root = el('section', 'card');
     root.dataset.id = card.id;
@@ -331,51 +386,25 @@
     root.append(head);
     setCounter(root, total);
 
-    const body = el('div', 'body');
-    const row = el('div', 'title-row');
-    const kind = el('div', 'kind');
-    kind.append(icon(card.kind, 17));
-    const titles = el('div', 'titles');
-    const title = el('h1', 'title', card.title);
-    title.id = `t-${card.id}`;
-    titles.append(title);
-    const sub = card.summary || (card.via ? `via ${card.via}` : null);
-    if (sub) {
-      const summary = el('p', 'summary', sub);
-      summary.id = `d-${card.id}`;
-      root.setAttribute('aria-describedby', summary.id);
-      titles.append(summary);
-    } else {
-      row.classList.add('solo');
-    }
-    row.append(kind, titles);
-    body.append(row);
-    const detail = buildDetail(card.detail);
-    if (detail) body.append(detail);
-    const risk = riskBlock(card.risk);
-    if (risk) body.append(risk);
-    const rule = ruleBlock(card.rule);
-    if (rule) body.append(rule);
-    root.append(body);
-
-    const keys = settings.shortcuts || {};
-    const actions = el('div', 'actions');
-    actions.append(
-      button('btn btn-deny', 'Deny', keys.deny, () => act('deny')),
-      button('btn btn-allow', card.risk.level === 'danger' ? 'Allow anyway' : 'Allow', keys.allow, () => act('allow')),
-    );
-    root.append(actions);
+    asking = card.questions ? buildQuestions(card, root) : null;
+    if (!asking) buildRequest(card, root);
 
     const links = el('div', 'links');
     // An action the agent is holding has no prompt of its own to go back to.
     if (card.held) links.append(el('span', 'link-note', `${card.agentName} is waiting. No answer means no.`));
     else links.append(link('link-defer', 'back', `Answer in ${card.agentName}`, () => act('defer')));
+    if (asking && settings.shortcuts?.deny) links.firstChild.title = settings.shortcuts.deny;
     if (card.alwaysAllow) {
       const always = link('link-always', 'shield', card.alwaysAllow.label, () => act('always'));
       always.title = card.alwaysAllow.hint;
       always.setAttribute('aria-description', card.alwaysAllow.hint);
       root.dataset.alwaysHint = card.alwaysAllow.hint;
       links.append(always);
+    }
+    if (asking && settings.shortcuts?.allow) {
+      const keys = el('span', 'link-note', 'Keyboard ');
+      keys.append(el('span', 'kbd', settings.shortcuts.allow));
+      links.append(keys);
     }
     root.append(links);
 
@@ -394,7 +423,7 @@
   }
 
   function watchOverflow(node) {
-    for (const box of node.querySelectorAll('.scroll')) {
+    for (const box of node.querySelectorAll('.scroll, .questions')) {
       const update = () => {
         box.classList.toggle('overflowing', box.scrollHeight > box.clientHeight + 2);
         box.classList.toggle('at-end', box.scrollTop + box.clientHeight >= box.scrollHeight - 2);
@@ -436,6 +465,7 @@
     if (!top) {
       if (current) current.remove();
       shownId = null;
+      asking = null;
       report();
       return;
     }
@@ -460,6 +490,7 @@
     settings = { ...settings, ...(state.settings || {}) };
     document.body.classList.toggle('capture', Boolean(settings.capture));
     document.body.classList.toggle('from-top', String(settings.position).startsWith('top'));
+    if (settings.room) document.body.style.setProperty('--room', `${settings.room}px`);
     const next = Array.isArray(state.cards) ? state.cards : [];
     const fresh = next.filter((c) => !seen.has(c.id));
     for (const c of fresh) seen.add(c.id);
@@ -495,7 +526,7 @@
     const badge = el('div', 'outcome-icon');
     badge.append(icon(spec.icon, 22));
     const text = spec.text(agentName);
-    const sub = spec.sub ? spec.sub(agentName, node.dataset.alwaysHint, held) : '';
+    const sub = spec.sub ? spec.sub(agentName, node.dataset, held) : '';
     inner.append(badge, el('div', 'outcome-text', text));
     if (sub) inner.append(el('div', 'outcome-sub', sub));
     box.append(inner);
@@ -517,12 +548,12 @@
     }, 720);
   }
 
-  function act(action) {
+  function act(action, picks) {
     if (busy || !shownId) return;
     const node = stack.querySelector('.card');
     if (!node) return;
-    if ((action === 'allow' || action === 'always') && node.classList.contains('arming')) return;
-    api.decide(shownId, action);
+    if (action !== 'deny' && action !== 'defer' && node.classList.contains('arming')) return;
+    api.decide(shownId, action, picks);
   }
 
   // ---------- sound ----------
@@ -600,8 +631,28 @@
 
   // ---------- wiring ----------
 
+  // The options' numbers and the focus ring only show while you use the keyboard.
+  const usingKeys = (on) => document.body.classList.toggle('keys', on);
+  document.addEventListener('pointerdown', () => usingKeys(false));
+  window.addEventListener('blur', () => usingKeys(false));
+
+  // Keys only count for a card you turned to. After an answer the next card may come up while the
+  // window still has the keyboard, and what you type then is meant for your own app.
+  const turn = () => (turnedTo = shownId);
+  document.addEventListener('pointerdown', turn);
+  document.addEventListener('focusin', turn);
+  window.addEventListener('focus', turn);
+
   document.addEventListener('keydown', (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+    // Held down, Enter would go on to press the next question's button.
+    if (event.repeat && event.key === 'Enter') event.preventDefault();
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || turnedTo !== shownId) return;
+    if (asking) {
+      if (busy) return;
+      if (event.target.tagName !== 'TEXTAREA') usingKeys(true);
+      asking.onKey(event);
+      return;
+    }
     const key = event.key.toLowerCase();
     if (key === 'y') {
       event.preventDefault();
@@ -617,6 +668,11 @@
   api.onState(onState);
   api.onOutcome(onOutcome);
   if (api.onToast) api.onToast(showToast);
+  api.onKeyboard(() => {
+    if (!asking || busy) return;
+    usingKeys(true);
+    asking.focus();
+  });
   api.onVisible((visible) => document.body.classList.toggle('is-hidden', !visible));
   api.ready();
 })();

@@ -18,8 +18,11 @@ contextBridge.exposeInMainWorld('nod', {
   onVisible(callback) {
     ipcRenderer.on('nod:visible', (_event, visible) => callback(Boolean(visible)));
   },
-  decide(id, action) {
-    ipcRenderer.send('nod:decide', { id: String(id), action: String(action) });
+  onKeyboard(callback) {
+    ipcRenderer.on('nod:keyboard', () => callback());
+  },
+  decide(id, action, picks) {
+    ipcRenderer.send('nod:decide', { id: String(id), action: String(action), picks });
   },
   shown(id) {
     ipcRenderer.send('nod:shown', String(id));

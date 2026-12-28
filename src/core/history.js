@@ -12,7 +12,7 @@ const crypto = require('node:crypto');
 const { nodHome } = require('./config');
 const { str, displayPath } = require('./paths');
 
-const OUTCOMES = Object.freeze(['allowed', 'always', 'denied', 'deferred', 'elsewhere', 'expired', 'rule-allowed', 'rule-denied']);
+const OUTCOMES = Object.freeze(['allowed', 'always', 'denied', 'answered', 'deferred', 'elsewhere', 'expired', 'rule-allowed', 'rule-denied']);
 const BY = Object.freeze(['you', 'rule', 'agent', 'timeout', 'pause']);
 const MAX_SUBJECT = 2000;
 const MAX_PATHS = 20;
@@ -71,8 +71,12 @@ function targetOf(card) {
   return target;
 }
 
-/** One line that says what was asked. */
-function summarize(card, target) {
+/** What was asked, on one line. A question gets its own line, with your answer if you gave one. */
+function summarize(card, target, answers) {
+  if (card.questions) {
+    const lines = card.questions.map(({ question }) => (answers ? `${question} → ${answers[question]}` : question));
+    return clip(redact(lines.join('\n')), MAX_SUBJECT);
+  }
   if (target.command) return target.command;
   if (target.paths) return target.paths.join(', ');
   if (card.detail && card.detail.type === 'url') return clip(redact(card.detail.url), MAX_SUBJECT);
@@ -81,7 +85,7 @@ function summarize(card, target) {
   return card.toolName || card.title || '';
 }
 
-function makeEntry({ card, outcome, by, rule = null, waitedMs = 0, now }) {
+function makeEntry({ card, outcome, by, rule = null, waitedMs = 0, answers = null, now }) {
   const target = targetOf(card);
   return {
     id: crypto.randomBytes(6).toString('hex'),
@@ -92,7 +96,7 @@ function makeEntry({ card, outcome, by, rule = null, waitedMs = 0, now }) {
     cwd: card.cwd || null,
     kind: card.kind,
     title: card.title,
-    subject: summarize(card, target),
+    subject: summarize(card, target, answers),
     target,
     risk: (card.risk && card.risk.level) || 'none',
     reasons: ((card.risk && card.risk.reasons) || []).map((r) => str(r.text || r)).slice(0, 5),
@@ -184,10 +188,10 @@ class History {
   }
 
   /** Adds an entry, unless history is turned off. Never throws: history must not break answers. */
-  record({ card, outcome, by, rule = null, waitedMs = 0 }) {
+  record({ card, outcome, by, rule = null, waitedMs = 0, answers = null }) {
     if (!this.enabled || !card) return null;
     try {
-      const entry = makeEntry({ card, outcome, by, rule, waitedMs, now: this.now() });
+      const entry = makeEntry({ card, outcome, by, rule, waitedMs, answers, now: this.now() });
       if (this.lastHash === undefined) {
         const existing = this.readAll();
         this.lastHash = existing.length ? existing[existing.length - 1].hash || GENESIS : GENESIS;

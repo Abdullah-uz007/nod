@@ -7,6 +7,7 @@ const { lineDiff, compact, stats, capLines, splitLines } = require('./diff');
 const { parsePatch } = require('./patch');
 const { assessRisk } = require('./risk');
 const { str, baseName, displayPath } = require('./paths');
+const { readQuestions } = require('./questions');
 
 const AGENT_NAMES = Object.freeze({ claude: 'Claude Code', codex: 'Codex' });
 
@@ -19,9 +20,9 @@ const LIMITS = Object.freeze({
   diffLines: 400,
 });
 
-// Tools that need a real conversation, not a yes or no. The agent's own UI handles these.
+// Tools that need more than the card can give. The agent's own UI handles these.
 const PASSTHROUGH = Object.freeze({
-  claude: new Set(['AskUserQuestion', 'ExitPlanMode']),
+  claude: new Set(['ExitPlanMode']),
   codex: new Set(['request_user_input']),
 });
 
@@ -276,6 +277,11 @@ function claudeCard(tool, input, cwd) {
         summary: input.description,
         detail: { type: 'text', text: clip(input.prompt, LIMITS.text) },
       };
+    case 'AskUserQuestion': {
+      const questions = readQuestions(input);
+      if (!questions) return null;
+      return { kind: 'question', title: questions.length === 1 ? 'Ask a question' : `Ask ${questions.length} questions`, questions };
+    }
     case 'Skill':
       return { kind: 'agent', title: 'Use a skill', detail: { type: 'text', text: clip(input.skill || input.command, LIMITS.text) } };
     case 'SlashCommand':
@@ -409,6 +415,7 @@ function normalize(agent, payload, { now = Date.now(), timeoutMs = 600000 } = {}
   if (PASSTHROUGH[agent] && PASSTHROUGH[agent].has(tool)) return null;
 
   const base = agent === 'codex' ? codexCard(tool, input, cwd) : claudeCard(tool, input, cwd);
+  if (!base) return null;
   const always = agent === 'claude' ? alwaysAllowFrom(p.permission_suggestions) : null;
 
   const card = {
@@ -423,7 +430,8 @@ function normalize(agent, payload, { now = Date.now(), timeoutMs = 600000 } = {}
     title: base.title,
     via: base.via || null,
     summary: base.summary ? oneLine(base.summary) : null,
-    detail: base.detail,
+    detail: base.detail || null,
+    questions: base.questions || null,
     alwaysAllow: always ? { label: always.label, hint: always.hint } : null,
     receivedAt: now,
     timeoutMs,

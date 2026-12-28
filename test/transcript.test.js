@@ -91,6 +91,18 @@ test('full paths and defaults that only hooks see make no difference', async (t)
   assert.equal(seen.answers, 1);
 });
 
+test('so do defaults deep inside, but not a different question', async (t) => {
+  const ask = (question, more) => ({ questions: [{ question, options: [{ label: 'Yes' }, { label: 'No' }], ...more }] });
+  const before = [asks('t1', ask('Ship it?'), 'AskUserQuestion'), asks('t2', { questions: [] }, 'AskUserQuestion'), asks('t3', ask('Ship what?'), 'AskUserQuestion')];
+  const { write, seen } = setup(t, before, { tool_name: 'AskUserQuestion', tool_input: ask('Ship it?', { multiSelect: false }) });
+  write(ends('t2'), ends('t3'));
+  await sleep(40);
+  assert.equal(seen.answers, 0);
+  write(ends('t1'));
+  await sleep(40);
+  assert.equal(seen.answers, 1);
+});
+
 test("a subagent's question is followed in the subagent's own transcript", async (t) => {
   const { write, seen, target } = setup(t, [asks('t1', { command: 'git push' })], { agent_id: 'a1b2' });
   assert.ok(target.endsWith(path.join('chat', 'subagents', 'agent-a1b2.jsonl')));

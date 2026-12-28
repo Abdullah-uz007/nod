@@ -36,7 +36,7 @@ function freePort() {
 }
 
 function request(port, token, { method = 'POST', route, body, signal }) {
-  return new Promise((resolve, reject) => {
+  const answer = new Promise((resolve, reject) => {
     const text = body === undefined ? '' : JSON.stringify(body);
     const req = http.request(
       {
@@ -60,7 +60,12 @@ function request(port, token, { method = 'POST', route, body, signal }) {
     req.on('error', reject);
     req.end(text);
   });
+  // When a step fails, the app goes, and so do the requests that still wait for an answer.
+  answer.catch(() => {});
+  return answer;
 }
+
+const KEYS = { Enter: { windowsVirtualKeyCode: 13, text: '\r' }, ArrowDown: { windowsVirtualKeyCode: 40 } };
 
 class Cdp {
   static async connect(debugPort, match = (t) => t.type === 'page' && t.url.includes('renderer/index.html')) {
@@ -108,6 +113,26 @@ class Cdp {
     const { result, exceptionDetails } = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (exceptionDetails) throw new Error(exceptionDetails.text);
     return result.value;
+  }
+
+  /** Real mouse and key events: to the page they look exactly like yours. */
+  async click(element) {
+    const { x, y } = await this.eval(`(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(${element}.getBoundingClientRect())`);
+    for (const type of ['mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  }
+
+  async press(key, { heldMs = 0 } = {}) {
+    const { windowsVirtualKeyCode, text } = KEYS[key] || { windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), text: key };
+    const down = { type: 'keyDown', key, windowsVirtualKeyCode, text };
+    await this.send('Input.dispatchKeyEvent', down);
+    for (const until = Date.now() + heldMs; Date.now() < until; await sleep(40)) {
+      await this.send('Input.dispatchKeyEvent', { ...down, autoRepeat: true });
+    }
+    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode });
+  }
+
+  async type(text) {
+    for (const key of text) await this.press(key);
   }
 
   async waitFor(expression, what, timeout = 5000) {
@@ -289,11 +314,17 @@ async function main() {
       const second = request(port, token, { route: '/v1/hooks/codex', body: demos['codex-patch'].payload });
       await cdp.waitFor(`${topCard('.counter')}?.textContent === '1 of 2'`, 'the 1 of 2 counter');
       assert.equal(await cdp.eval(`${topCard('.title')}.textContent`), 'Edit a file');
-      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      await cdp.click(topCard('.btn-deny'));
       assert.equal(JSON.parse((await first).body).hookSpecificOutput.decision.behavior, 'deny');
       await cdp.waitFor(`${topCard('.title')}?.textContent === 'Change 2 files'`, 'the second card');
       assert.equal(await cdp.eval(`Boolean(${topCard('.counter')})`), false);
-      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      // What you type after an answer is meant for your own app, not for the next card.
+      await sleep(700);
+      await cdp.press('y');
+      const typed = await Promise.race([second.then(() => 'answered'), sleep(250).then(() => 'still waiting')]);
+      assert.equal(typed, 'still waiting', "a key must not answer a card you didn't turn to");
+      await cdp.click(topCard('.title'));
+      await cdp.press('n');
       assert.equal(JSON.parse((await second).body).hookSpecificOutput.decision.behavior, 'deny');
     });
 
@@ -321,13 +352,107 @@ async function main() {
       await cdp.waitFor(`!document.querySelector('.card')`, 'the card to leave');
     });
 
-    await step('Questions pass straight through to the agent', async () => {
-      const res = await request(port, token, {
-        route: '/v1/hooks/claude',
-        body: { ...demos['claude-bash'].payload, tool_name: 'AskUserQuestion', tool_input: { questions: [] } },
+    const ask = (name) => request(port, token, { route: '/v1/hooks/claude', body: demos[name].payload });
+    const questionsOf = (name) => demos[name].payload.tool_input.questions;
+    const answersIn = async (pending) => JSON.parse((await pending).body).hookSpecificOutput.decision.updatedInput.answers;
+
+    await step('Claude asks a question: one click on the card answers it', async () => {
+      const questions = questionsOf('claude-question');
+      const pending = ask('claude-question');
+      await cdp.waitFor(topCard('.option'), 'the options');
+      assert.equal(await cdp.eval(`${topCard('.title')}.textContent`), questions[0].question);
+      assert.equal(await cdp.eval(`Boolean(${topCard('.btn-deny')})`), false, 'a question has no Deny');
+      // Too early: both the page and the app must ignore it.
+      await cdp.eval(`${topCard('.option')}.click()`);
+      await cdp.eval(`window.nod.decide(${topCard()}.dataset.id, 'answer', [{ choices: [0], other: '' }])`);
+      const early = await Promise.race([pending.then(() => 'answered'), sleep(350).then(() => 'still waiting')]);
+      assert.equal(early, 'still waiting', 'an early answer must be ignored');
+      await sleep(400);
+      await cdp.click(topCard('.option:nth-child(2)'));
+      assert.deepEqual(JSON.parse((await pending).body).hookSpecificOutput.decision, {
+        behavior: 'allow',
+        updatedInput: { questions, answers: { [questions[0].question]: 'Email link' } },
       });
-      assert.equal(res.status, 200);
-      assert.equal(res.body, '');
+      await cdp.waitFor(`document.querySelector('.outcome-text')?.textContent === 'Answer sent'`, 'the outcome');
+      assert.equal(await cdp.eval(`document.querySelector('.outcome-sub').textContent`), 'Email link');
+    });
+
+    await step('Several questions: choose, tick, write your own, change your mind, send', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const [layout, payment, rollout] = questionsOf('claude-questions').map((q) => q.question);
+      const here = (selector) => topCard(`.question:not([inert]) ${selector}`);
+      // A click right after a question appears may be the second half of a double click, so it's ignored.
+      const onQuestion = async (question) => {
+        await cdp.waitFor(`${here('.title')}?.textContent === ${JSON.stringify(question)}`, question);
+        await sleep(300);
+      };
+      const pending = ask('claude-questions');
+      await onQuestion(layout);
+      await sleep(400);
+      await cdp.click(here('.option:nth-child(2)'));
+      await onQuestion(payment);
+      await cdp.click(here('.option:nth-child(1)'));
+      await cdp.click(here('.option:nth-child(3)'));
+      await cdp.click(here('textarea'));
+      // On other cards y and n are answers. Here they are letters.
+      await cdp.type('any money');
+      const other = request(port, token, { route: '/v1/hooks/codex', body: demos['codex-push'].payload });
+      await cdp.waitFor(`${topCard('.counter')}?.textContent === '1 of 2'`, 'the 1 of 2 counter');
+      await cdp.type(' order');
+      assert.equal(await cdp.eval(`${here('textarea')}.value`), 'any money order', 'a new request must not disturb your text');
+      await cdp.press('Enter');
+      await onQuestion(rollout);
+      await cdp.click(topCard('.tab'));
+      await onQuestion(layout);
+      await cdp.press('1');
+      await onQuestion(rollout);
+      assert.equal(await cdp.eval(`${topCard('.actions .btn-allow')}.disabled`), true, 'nothing to send yet');
+      await cdp.press('2');
+      await cdp.click(topCard('.actions .btn-allow'));
+      assert.deepEqual(await answersIn(pending), {
+        [layout]: 'One page (Recommended)',
+        [payment]: 'Cards, PayPal, any money order',
+        [rollout]: '10% of visitors',
+      });
+      await cdp.waitFor(topCard('.btn-deny'), 'the request that waited');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      assert.equal(JSON.parse((await other).body).hookSpecificOutput.decision.behavior, 'deny');
+    });
+
+    await step('Questions by keyboard: one shortcut hands over the keys, the other passes it on', async () => {
+      const show = async (name) => {
+        await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+        const pending = ask(name);
+        await cdp.waitFor(topCard('.option'), 'the options');
+        await sleep(700);
+        await main.eval("nodDebug.shortcut('allow')");
+        await cdp.waitFor(`document.activeElement === ${topCard('.option')}`, 'the first option to have the focus');
+        return { pending };
+      };
+      const one = await show('claude-question');
+      await cdp.press('ArrowDown');
+      await cdp.press('Enter');
+      assert.deepEqual(await answersIn(one.pending), { [questionsOf('claude-question')[0].question]: 'Email link' });
+
+      const several = await show('claude-questions');
+      await cdp.press('Enter'); // chooses the first option
+      await cdp.press('Enter', { heldMs: 500 }); // goes on, and stays down a little too long
+      const [, second] = await cdp.eval(`[...document.querySelectorAll('.tab')].map((tab) => [tab.ariaSelected, tab.classList.contains('answered')])`);
+      assert.deepEqual(second, ['true', false], 'a key held down must not answer the next question');
+      await main.eval("nodDebug.shortcut('deny')");
+      assert.equal((await several.pending).body, '');
+    });
+
+    await step("Plans, and questions the card can't show, go straight to the agent", async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      for (const body of [
+        { ...demos['claude-question'].payload, tool_input: { questions: [] } },
+        { ...demos['claude-question'].payload, tool_name: 'ExitPlanMode', tool_input: { plan: '# The plan' } },
+      ]) {
+        const res = await request(port, token, { route: '/v1/hooks/claude', body });
+        assert.equal(res.status, 200);
+        assert.equal(res.body, '');
+      }
       assert.equal(await cdp.eval(`Boolean(document.querySelector('.card'))`), false);
     });
 
@@ -476,7 +601,7 @@ async function main() {
     await step('The history records every answer and who gave it', async () => {
       const entries = await main.eval('nodDebug.history()');
       const seen = new Set(entries.map((e) => `${e.outcome}:${e.by}`));
-      for (const expected of ['allowed:you', 'denied:you', 'always:you', 'deferred:you', 'elsewhere:agent', 'rule-denied:rule', 'rule-allowed:rule']) {
+      for (const expected of ['allowed:you', 'denied:you', 'always:you', 'answered:you', 'deferred:you', 'elsewhere:agent', 'rule-denied:rule', 'rule-allowed:rule']) {
         assert.ok(seen.has(expected), `missing ${expected}`);
       }
     });
@@ -486,6 +611,13 @@ async function main() {
       panel = await Cdp.connect(debugPort, (t) => t.type === 'page' && t.url.includes('panel.html'));
       await panel.waitFor(`document.querySelectorAll('#history-list .row').length >= 8`, 'the history rows');
       await panel.waitFor(`document.querySelector('#chain')?.textContent.includes('passed')`, 'the tamper check');
+      const [passedOn, answered, ruleButtons] = await panel.eval(`(() => {
+        const rows = [...document.querySelectorAll('.row')].filter((r) => r.querySelector('.kind').textContent === 'Ask 3 questions');
+        return [...rows.map((r) => r.querySelector('.subject').textContent), rows.filter((r) => r.querySelector('.actions')).length];
+      })()`);
+      assert.match(passedOn, /^Which layout[^→]*\nWhich ways[^→]*\nWho [^→]*$/);
+      assert.match(answered, /^Which layout.* → One page \(Recommended\)\nWhich ways.* → Cards, PayPal, any money order\nWho .* → 10% of visitors$/);
+      assert.equal(ruleButtons, 0, 'rules have nothing to do with questions');
       await panel.eval(`document.querySelector('#tab-rules').click()`);
       await panel.waitFor(`document.querySelectorAll('#rule-list .rule').length === 4`, 'the four rules');
       assert.deepEqual(await panel.eval(`[...document.querySelectorAll('#rule-list .chip')].map((n) => n.textContent)`), ['Never allow', 'Always ask', 'Always allow', 'Always allow']);

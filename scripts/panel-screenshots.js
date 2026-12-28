@@ -55,9 +55,10 @@ class Cdp {
   await post('/v1/hooks/codex', shell('codex', 'npm test -- --watch=false'));
   await post('/v1/hooks/claude', shell('claude', 'npm publish --access public'));
   // answered by "you": start, then deny/allow via the card
-  const answer = async (route, body, action) => { const p = post(route, body); for (let i = 0; i < 60 && !(await card.eval(`Boolean(document.querySelector('.card:not(.done) .btn-deny'))`)); i++) await sleep(50); await sleep(1300); await card.eval(`document.querySelector('.card:not(.done) .btn-${action}').click()`); await p; await sleep(1200); };
+  const answer = async (route, body, action) => { const button = `document.querySelector('.card:not(.done) .${action === 'choose' ? 'option' : `btn-${action}`}')`; const p = post(route, body); for (let i = 0; i < 60 && !(await card.eval(`Boolean(${button})`)); i++) await sleep(50); await sleep(1300); await card.eval(`${button}.click()`); await p; await sleep(1200); };
   await answer('/v1/hooks/claude', shell('claude', 'git push origin feature/checkout'), 'allow');
   await answer('/v1/hooks/codex', demos['codex-push'].payload, 'deny');
+  await answer('/v1/hooks/claude', demos['claude-question'].payload, 'choose');
   await answer('/v1/hooks/codex', demos['codex-patch'].payload, 'allow');
   await answer('/v1/hooks/claude', demos['claude-web'].payload, 'allow');
   let shot;
