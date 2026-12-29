@@ -546,7 +546,10 @@ bridge/          nod-hook.js: forwards hooks that can only run a command to Nod,
 src/core/        server, card model, risk check, rules and the check that applies them, finished cards, history, setup (plain Node, no Electron)
 src/main/        Electron main process: window, tray, shortcuts
 src/renderer/    the card and the History & rules window: plain HTML, CSS, and JavaScript
-scripts/         setup and demo CLIs, tests, screenshots, icons
+scripts/         setup and demo CLIs, tests of the whole app, screenshots, icons
+test/            unit and integration tests
+docs/            the system design, how to record a demo, and the images in this README
+assets/          the app and tray icons
 ```
 
 Forking it for yourself under another name? Change `src/core/brand.js`, plus `name`, `productName`, and `build.appId` in `package.json`.
