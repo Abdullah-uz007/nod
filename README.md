@@ -473,6 +473,12 @@ Only through a rule you wrote, and even then never for anything Nod flags as ris
 </details>
 
 <details>
+<summary><b>Does Nod use up my Claude or ChatGPT plan?</b></summary>
+<br>
+No. Nod never talks to a model itself. It shows what the agent sends and passes back your answer, and the agent reads that the same way as an answer in its own window.
+</details>
+
+<details>
 <summary><b>Codex never shows a card. Why?</b></summary>
 <br>
 Nod answers the questions Codex would ask you, so Codex has to be in a mode where it asks. In the Codex app, pick <b>Approve for me</b> in the chat's permissions: Nod's card comes before ChatGPT's automatic review. <b>Full access</b> never asks, and <b>Ask for approval</b> blocks commands that need more access instead of asking about them. Also check that Nod's hooks are trusted in <b>Settings → Hooks</b> and aren't marked <i>Hook changed since last trusted</i>.
