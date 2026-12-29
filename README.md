@@ -270,6 +270,7 @@ Some hooks also have a `statusMessage`, the text the agent shows while it waits.
 | Answer in the agent | Click **Answer in Claude Code** or **Answer in Codex**. The agent's own prompt takes over. |
 | Take a break | Tray → **Pause**. Agents ask you directly until you resume. Your never-allow rules still hold. |
 | Review answers and set rules | Tray → **History & rules…** |
+| See some sample cards | Tray → **Show a demo**. Nothing in it is real, so any answer is fine. |
 
 Once you've clicked on a card, `Y` and `N` work too, and `Shift+N` opens the note. The shortcuts are only active while a card is waiting, and never while you're writing on it. If you don't answer within 10 minutes, the agent takes the question back and asks you itself. The one exception is an action that Codex is holding because of an always-ask rule: without your yes, it doesn't run.
 
