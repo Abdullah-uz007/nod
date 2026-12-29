@@ -163,7 +163,7 @@ To have Nod start with your computer instead of running it from a terminal, buil
 |---|---|---|
 | Connect | Tray → **Connect Claude Code**, or `npm run setup -- claude` | Tray → **Connect Codex**, or `npm run setup -- codex` |
 | What it changes | Adds Nod's hooks to `~/.claude/settings.json` | Adds Nod's hooks to `~/.codex/hooks.json` |
-| Then | Restart Claude Code sessions that are already running | **Approve Nod's hooks once in Codex.** In the app: **Settings → Hooks** (or the **Review hooks** prompt). In the CLI: run `/hooks`. In the app, use **Approve for me** mode so Codex can ask (see the FAQ). |
+| Then | Restart Claude Code sessions that are already running | **Approve Nod's hooks once in Codex.** In the app: **Settings → Hooks** (or the **Review hooks** prompt). In the CLI: run `/hooks`. In the app, use **Approve for me** mode so Codex can ask (see [the FAQ](#faq)). |
 
 The hooks do three things. One brings the agent's questions to the card. One checks your rules before every action, with a small script that Nod keeps in `~/.nod/bridge`; **History & rules** shows whether each agent really runs it. And one tells Nod when the agent has finished.
 
