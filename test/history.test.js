@@ -80,6 +80,19 @@ test('a question is kept with its answer, once you gave one', () => {
   assert.equal(history.verify().ok, true);
 });
 
+test('your note with a no is kept too, masked like the rest', () => {
+  const { history } = store();
+  history.record({ card: card('npm install zod'), outcome: 'denied', by: 'you', note: 'Use pnpm.\nIts token is npm_abcdefghijklmnopqrstuvwxyz0123456789' });
+  history.record({ card: card('npm test'), outcome: 'denied', by: 'you', note: '' });
+  const [plain, noted] = history.list();
+  assert.equal(noted.note, 'Use pnpm.\nIts token is npm_•••');
+  assert.equal('note' in plain, false);
+  assert.equal(history.verify().ok, true);
+  const [columns, , withNote] = toCSV([plain, noted]).split('\r\n');
+  assert.match(columns, /,note$/);
+  assert.match(withNote, /,"Use pnpm\.\nIts token is npm_•••"$/);
+});
+
 test('masking keeps ordinary commands as they are', () => {
   for (const plain of ['npm test -- --watch=false', 'git push origin main', 'node scripts/token-report.js', 'cat README.md']) {
     assert.equal(redact(plain), plain);

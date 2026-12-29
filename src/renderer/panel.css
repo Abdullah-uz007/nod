@@ -466,6 +466,18 @@ input[type='search'] {
   font-size: 12px;
 }
 
+/* The note you sent with your no. */
+.said {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  margin-top: 4px;
+  overflow: hidden;
+  font-size: 13px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .result {
   display: flex;
   flex-direction: column;

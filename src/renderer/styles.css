@@ -1157,22 +1157,22 @@ button {
   outline-offset: 2px;
 }
 
-.btn-deny {
+:is(.btn-deny, .btn-note, .btn-back) {
   background: var(--chip);
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--line);
 }
 
-.btn-deny:hover {
+:is(.btn-deny, .btn-note, .btn-back):hover {
   background: var(--chip-hover);
 }
 
-.btn-allow {
+:is(.btn-allow, .btn-send) {
   background: var(--primary);
   color: var(--on-primary);
 }
 
-.btn-allow:hover {
+:is(.btn-allow, .btn-send):hover {
   background: var(--primary-hover);
 }
 
@@ -1183,6 +1183,26 @@ button {
 
 .card[data-risk='danger'] .btn-allow:hover {
   background: color-mix(in srgb, var(--danger-strong) 88%, #fff);
+}
+
+/* Deny, and in front of it the button for a note: on the side away from Allow. */
+.split {
+  display: grid;
+  grid-template-columns: 38px 1fr;
+  gap: 2px;
+}
+
+.split .btn:first-child {
+  border-radius: 11px 4px 4px 11px;
+  color: var(--text-2);
+}
+
+.split .btn:first-child:hover {
+  color: var(--text);
+}
+
+.split .btn:last-child {
+  border-radius: 4px 11px 11px 4px;
 }
 
 .kbd {
@@ -1268,6 +1288,50 @@ button {
 
 .link:hover .icon {
   color: var(--text-2);
+}
+
+/* ---------- a note with your no ---------- */
+
+.note {
+  display: none;
+}
+
+.noting .note {
+  display: block;
+  animation: note-in 220ms var(--ease-out);
+}
+
+.noting > :is(.actions, .links) {
+  display: none;
+}
+
+.note .own {
+  margin: 10px 16px 0;
+}
+
+.note .own[data-left]::after {
+  content: attr(data-left);
+  align-self: flex-end;
+  flex: none;
+  font-size: 10.5px;
+  line-height: 18px;
+  color: var(--text-2);
+}
+
+.note .actions {
+  padding-top: 10px;
+  padding-bottom: 16px;
+}
+
+.settling .actions {
+  pointer-events: none;
+}
+
+@keyframes note-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 /* ---------- time left ---------- */
@@ -1560,6 +1624,9 @@ body.is-hidden .toast {
   }
   .card.waiting .agent-dot {
     animation: none;
+  }
+  .noting .note {
+    animation-name: fade-in;
   }
   .btn:active {
     transform: none;

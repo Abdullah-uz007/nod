@@ -8,6 +8,22 @@ const ACTIONS = Object.freeze(['allow', 'always', 'deny', 'answer', 'defer']);
 const DENY_MESSAGE =
   "The user denied this request from Nod. Don't retry the same action. Try a different approach, or ask the user what they'd like to do.";
 
+// The second sentence is Claude Code's own, for a note you write in its window.
+const NOTE_LEAD = 'The user denied this request from Nod. To tell you how to proceed, the user said:\n';
+
+// The most a note can have. When Codex itself asks about a command, its model gets no more than 900
+// bytes of the answer, with a hole in the middle. 600 letters fit, together with the words around
+// them. (In an alphabet with more bytes per letter it's about half. The model can see the hole.)
+const MAX_NOTE = Object.freeze({ claude: 4000, codex: 600 });
+
+/** Your note with a no, or ''. It comes from the card's page, so it's checked like anything from there. */
+function readNote(agent, note) {
+  return typeof note === 'string' ? note.trim().slice(0, MAX_NOTE[agent]) : '';
+}
+
+/** What the agent hears with your no. A note says what to do instead. */
+const denial = (note) => (note ? NOTE_LEAD + note : DENY_MESSAGE);
+
 function decision(fields) {
   return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: fields } };
 }
@@ -45,4 +61,4 @@ function buildCheck(permissionDecision, permissionDecisionReason) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } };
 }
 
-module.exports = { buildResponse, buildCheck, ACTIONS, DENY_MESSAGE };
+module.exports = { buildResponse, buildCheck, readNote, denial, ACTIONS, DENY_MESSAGE, NOTE_LEAD, MAX_NOTE };

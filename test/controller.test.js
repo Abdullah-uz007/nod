@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { Controller } = require('../src/core/controller');
+const { DENY_MESSAGE, NOTE_LEAD, MAX_NOTE } = require('../src/core/decisions');
 const { demoPayloads } = require('../src/core/demo');
 
 const demos = Object.fromEntries(demoPayloads('linux').map((d) => [d.name, d]));
@@ -77,6 +78,42 @@ test('Deny works right away, and only the card on top can be answered', () => {
   assert.equal(controller.top().id, 'b');
 });
 
+test('a no can carry a note, which tells the agent what to do instead', () => {
+  const { controller, server, ask, tick } = setup();
+  const notes = [];
+  controller.on('decided', ({ note }) => notes.push(note));
+  const no = (id, name, note) => {
+    ask(id, name);
+    assert.equal(controller.decide(id, 'deny', note).ok, true);
+    return server.sent.get(id).hookSpecificOutput.decision;
+  };
+  assert.deepEqual(no('a', 'claude-bash', '  Use pnpm,\nnot npm \n'), { behavior: 'deny', message: `${NOTE_LEAD}Use pnpm,\nnot npm` });
+  for (const nothing of [undefined, null, ' \n ', 42, ['Use pnpm'], { note: 'Use pnpm' }]) {
+    const id = `b${notes.length}`;
+    assert.equal(no(id, 'codex-push', nothing).message, DENY_MESSAGE, JSON.stringify(nothing));
+  }
+  assert.deepEqual(notes, ['Use pnpm,\nnot npm', '', '', '', '', '', '']);
+
+  ask('c', 'claude-bash');
+  controller.markShown('c');
+  tick(700);
+  controller.decide('c', 'allow', 'Use pnpm');
+  assert.deepEqual(server.sent.get('c').hookSpecificOutput.decision, { behavior: 'allow' }, 'a yes takes no note');
+  assert.equal(notes.at(-1), '');
+});
+
+test('a note is never longer than what the agent passes on', () => {
+  const { controller, server, ask } = setup();
+  for (const [name, max] of [['claude-bash', MAX_NOTE.claude], ['codex-push', MAX_NOTE.codex]]) {
+    ask(name, name);
+    assert.equal(controller.top().card.noteMax, max, 'the card says how much fits');
+    controller.decide(name, 'deny', 'x'.repeat(9000));
+    assert.equal(server.sent.get(name).hookSpecificOutput.decision.message, NOTE_LEAD + 'x'.repeat(max));
+  }
+  // Codex gives its model 900 bytes about a command it asked about, and 64 of them are its own words.
+  assert.ok(64 + NOTE_LEAD.length + MAX_NOTE.codex <= 800, 'with some room for quotes, line breaks and accents');
+});
+
 test('"Always allow" sends the suggestion back to Claude Code only', () => {
   const { controller, server, ask, tick } = setup();
   ask('a', 'claude-bash');
@@ -102,7 +139,10 @@ test('a request the agent already dropped reports "elsewhere"', () => {
   const { controller, server, ask } = setup();
   ask('a', 'claude-bash');
   server.gone.add('a');
-  assert.deepEqual(controller.decide('a', 'deny'), { ok: true, outcome: 'elsewhere' });
+  const decided = [];
+  controller.on('decided', (d) => decided.push(d));
+  assert.deepEqual(controller.decide('a', 'deny', 'Use pnpm'), { ok: true, outcome: 'elsewhere' });
+  assert.deepEqual([decided[0].outcome, decided[0].note], ['elsewhere', undefined], 'nobody heard the note');
 });
 
 test("an answer in Claude Code's own window closes the card, whatever its place", () => {
@@ -334,10 +374,10 @@ function setupChecks(list) {
     outcomes,
     check: (id, command, o) => send(id, 'PreToolUse', command, o),
     ask: (id, command, o) => send(id, 'PermissionRequest', command, o),
-    answer: (id, action) => {
+    answer: (id, action, extra) => {
       all.controller.markShown(id);
       all.tick(2000);
-      return all.controller.decide(id, action);
+      return all.controller.decide(id, action, extra);
     },
   };
 }
@@ -379,8 +419,12 @@ test("an always-ask rule holds Codex's action until you answer", () => {
   assert.equal(answer('b', 'deny').ok, true);
   const no = server.sent.get('b').hookSpecificOutput;
   assert.equal(no.permissionDecision, 'deny');
-  assert.match(no.permissionDecisionReason, /denied/);
+  assert.equal(no.permissionDecisionReason, DENY_MESSAGE);
   assert.deepEqual(decided.map((d) => [d.outcome, d.by, d.rule.pattern]), [['allowed', 'you', 'git push*'], ['denied', 'you', 'git push*']]);
+
+  check('c', 'git push');
+  answer('c', 'deny', 'Open a pull request');
+  assert.equal(server.sent.get('c').hookSpecificOutput.permissionDecisionReason, `${NOTE_LEAD}Open a pull request`);
 });
 
 test("Codex's own question right after your yes gets the same yes, once", () => {

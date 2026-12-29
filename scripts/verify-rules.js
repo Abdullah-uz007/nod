@@ -2,14 +2,14 @@
 'use strict';
 
 // Live check: do your rules hold in the real Claude Code and Codex, in every mode? When Claude
-// asks you to choose something, does your answer on the card reach it? And when an agent has
-// finished, does the card say the right things?
+// asks you to choose something, does your answer on the card reach it? Does the agent hear every
+// word of the note you send with a no? And when it has finished, does the card say the right things?
 //
 //   node scripts/verify-rules.js                          every agent on your PATH
 //   node scripts/verify-rules.js codex                    only one of them
 //   node scripts/verify-rules.js codex --program <path>   a program that isn't on your PATH
 //   node scripts/verify-rules.js claude --only question   only the tests with that word in their name
-//                                                         (another good one: finished)
+//                                                         (other good ones: note, finished)
 //
 // It uses no account and sends nothing anywhere. Each agent runs with a throwaway settings
 // folder and a made-up key, and talks to a stand-in model in this file. The stand-in asks for
@@ -27,6 +27,7 @@ const { parseArgs, isDeepStrictEqual } = require('node:util');
 const { NodServer } = require('../src/core/server');
 const { Controller } = require('../src/core/controller');
 const { RuleStore } = require('../src/core/rules');
+const { MAX_NOTE } = require('../src/core/decisions');
 const { followAnswer } = require('../src/core/transcript');
 const { Finished } = require('../src/core/finished');
 const { newToken, saveConfig } = require('../src/core/config');
@@ -107,6 +108,12 @@ const questionOnCard = {
   expect: { ran: false, cards: 1, withdrawn: 1, told: /button have\?.*Green \(Recommended\).*this change\?.*Tests, Docs, a changelog/ },
 };
 
+/** You say no and what to do instead, in as many words as fit. */
+const noWithNote = (agent) => {
+  const words = ['Use pnpm, "not npm".\nOnly in these folders:', ...Array.from({ length: 2000 }, (_, i) => i)];
+  return { action: FOLDER, note: words.join(' ').slice(0, MAX_NOTE[agent]).trim(), expect: NO };
+};
+
 /**
  * You wrote the message in the agent's own app, and the agent has finished. (In all the other tests
  * a script started it, so there must be no such card.)
@@ -130,6 +137,9 @@ const parse = (text) => {
     return null;
   }
 };
+
+/** Text without the backslashes it gets on its way through JSON, sometimes more than once. */
+const bare = (text) => text.replace(/\\+n|\n/g, ' ').replace(/\\/g, '');
 
 const until = async (done, ms) => {
   for (const end = Date.now() + ms; !done() && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -266,7 +276,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 // ---------- Nod, without its window ----------
 
 /** The real server, queue and rules. Every card gets the test's answer, unless you answer elsewhere. */
-async function startNod(home, { rule, answer, picks, waitMs = 0, there, closed }) {
+async function startNod(home, { rule, answer, picks, note, waitMs = 0, there, closed }) {
   const token = newToken();
   const server = new NodServer({ port: 0, token });
   const port = await server.start();
@@ -286,7 +296,7 @@ async function startNod(home, { rule, answer, picks, waitMs = 0, there, closed }
     if (there) return;
     setTimeout(() => {
       controller.markShown(top.id);
-      controller.decide(top.id, answer || 'deny', picks);
+      controller.decide(top.id, answer || 'deny', picks || note);
     }, waitMs);
   });
   if (closed) await server.stop();
@@ -455,12 +465,13 @@ async function run(agent, program, test, root) {
 }
 
 /** What went differently than expected, in words. */
-function problems({ expect }, got) {
+function problems({ note, expect }, got) {
   const list = [];
   if (!got.told) list.push('the action never got to the point of an answer');
   if (got.ran !== expect.ran) list.push(expect.ran ? "the action didn't run" : 'THE ACTION RAN');
   if (got.cards !== expect.cards) list.push(`${got.cards} cards instead of ${expect.cards}`);
   if (expect.told && !expect.told.test(got.told)) list.push(`the agent was told: ${got.told.slice(0, 300)}`);
+  if (note && !bare(got.told).includes(bare(note))) list.push(`the note didn't arrive whole: ${got.told.slice(0, 1500)}`);
   if (expect.closed && !got.closed) list.push('the card stayed up');
   if (expect.asked !== undefined && got.asked !== expect.asked) list.push(`its own prompt came up ${got.asked} times`);
   if (expect.withdrawn !== undefined && got.withdrawn !== expect.withdrawn) list.push('its own prompt stayed up');
@@ -479,6 +490,9 @@ function claudeTests() {
   tests.push(
     ...['default', 'acceptEdits', 'auto', last, 'plan'].map((mode) => ({ ...questionOnCard, mode })),
     { ...questionOnCard, name: 'a question, with a rule against everything', rule: neverAnything, mode: last },
+    { ...noWithNote('claude'), name: 'no, with a note', mode: 'default' },
+    { ...noWithNote('claude'), name: 'no, with a note, in a subagent', subagent: true, mode: 'default' },
+    { ...noWithNote('claude'), name: 'always ask, no with a note', rule: ask, mode: last },
     { name: 'a question, answered in its window: the card closes', action: SHORT_QUESTION, there: 'allow', mode: 'default', expect: { ran: false, cards: 1, closed: true, told: /Blue/ } },
     { name: 'a question, dismissed in its window: the card closes', action: QUESTIONS, there: 'deny', mode: 'auto', expect: { ran: false, cards: 1, closed: true } },
     { name: 'a question in "don\'t ask" mode: refused (a known limit)', action: QUESTIONS, mode: 'dontAsk', expect: { ran: false, cards: 0, asked: 0 } },
@@ -513,9 +527,11 @@ function codexModels(program, root) {
 
 function codexTests(program, root) {
   const [newest, ...others] = codexModels(program, root);
-  const tests = [newest, ...others].flatMap((model) =>
-    [...inEveryMode, ...withoutAsking].map((test) => ({ ...test, mode: 'full access', model })),
-  );
+  const tests = [newest, ...others].flatMap((model) => [
+    ...[...inEveryMode, ...withoutAsking].map((test) => ({ ...test, mode: 'full access', model })),
+    { ...noWithNote('codex'), name: 'always ask, no with a note', rule: ask, mode: 'full access', model },
+    { ...noWithNote('codex'), name: 'no, with a note', escalate: true, mode: 'approve for me', model },
+  ]);
   const closed = { ran: false, cards: 0, told: /nobody answered/ };
   const more = [
     { name: 'never allow', rule: never, action: FOLDER, mode: 'bypass everything', expect: BLOCKED },

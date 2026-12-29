@@ -24,8 +24,11 @@ contextBridge.exposeInMainWorld('nod', {
   onAway(callback) {
     ipcRenderer.on('nod:away', (_event, away) => callback(Boolean(away)));
   },
-  decide(id, action, picks) {
-    ipcRenderer.send('nod:decide', { id: String(id), action: String(action), picks });
+  decide(id, action, extra) {
+    ipcRenderer.send('nod:decide', { id: String(id), action: String(action), extra });
+  },
+  writing(id) {
+    ipcRenderer.send('nod:writing', id === null ? null : String(id));
   },
   close(id) {
     ipcRenderer.send('nod:close', String(id));
