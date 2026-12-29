@@ -304,6 +304,8 @@ One set of rules covers every agent. Add them in **History & rules**, from any p
 
 **Never allow** wins over **always ask**, which wins over **always allow**.
 
+In a rule, `*` stands for any text, so `git push*` covers `git push --force` too. For files, an always-allow rule with `docs/*` covers only what's directly in `docs`, and `docs/**` covers the folders in it as well. In never-allow and always-ask rules, `docs/*` already covers everything in it.
+
 <p align="center">
   <img src="docs/images/codex-always-ask-dark.png" width="420" alt="A card for git push --force from Codex. Under the red warning it says: Your rule: always ask about git push*. I want to see every push. At the bottom: Codex is waiting. No answer means no.">
 </p>
