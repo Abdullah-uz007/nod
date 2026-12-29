@@ -446,7 +446,7 @@ Anything that answers permission prompts for an AI agent is a security boundary,
 - The card is a sandboxed page with a strict Content Security Policy, and agent text is always shown as text, never as HTML.
 - Buttons wake up a moment after the card appears, so a click meant for the window underneath can't land on **Allow**.
 - Nod never approves Codex's hooks for you. You trust them yourself, once, in Codex.
-- Rules lean towards no: never-allow and always-ask rules match broadly and hold in every mode, and allow rules can't cover flagged, chained or partly matching requests. While Nod runs, every rule decision is shown and recorded.
+- Rules lean towards no: never-allow and always-ask rules match broadly and hold in every mode, and allow rules can't cover flagged, chained or partly matching requests. While Nod runs, every rule decision is shown and recorded. Rules are still a guard, not a sandbox: see [what they can't see](#what-rules-cant-see).
 - The history masks secrets before writing, and chains its entries so tampering shows.
 - **Open chat** can only open a chat in the Claude or Codex app. Nod makes that link itself, so an agent can't put in one of its own.
 
