@@ -272,9 +272,26 @@ Some hooks also have a `statusMessage`, the text the agent shows while it waits.
 | Review answers and set rules | Tray → **History & rules…** |
 | See some sample cards | Tray → **Show a demo**. Nothing in it is real, so any answer is fine. |
 
-Once you've clicked on a card, `Y` and `N` work too, and `Shift+N` opens the note. The shortcuts are only active while a card is waiting, and never while you're writing on it. If you don't answer within 10 minutes, the agent takes the question back and asks you itself. The one exception is an action that Codex is holding because of an always-ask rule: without your yes, it doesn't run.
+If you don't answer within 10 minutes, the agent takes the question back and asks you itself. The one exception is an action that Codex is holding because of an always-ask rule: without your yes, it doesn't run.
 
-On a question, `Ctrl+Alt+Y` hands the card the keyboard: the numbers and arrow keys choose, `Enter` goes on. `Ctrl+Alt+N` passes the question back to Claude Code. Rules never answer questions, so they always come to you. Two things stay in Claude Code's own window: its plans, and the rare question the card can't show in full.
+Rules never answer Claude Code's questions, so they always come to you. Two things stay in Claude Code's own window: its plans, and the rare question the card can't show in full.
+
+### Shortcuts
+
+| Key | On a request | On a question |
+|---|---|---|
+| `Ctrl+Alt+Y` | Allow | Hand the card the keyboard |
+| `Ctrl+Alt+N` | Deny | Pass it back to Claude Code |
+| `Y` or `N` | Allow or deny | – |
+| `Shift+N` | Open the note | – |
+| `1` to `9` | – | Choose that option |
+| `↑` `↓` | – | Go through the options |
+| `←` `→` | – | Go through the questions |
+| `Enter` | Send the note | Choose, or go on |
+| `Shift+Enter` | New line in the note | New line in your own answer |
+| `Esc` | Go back from the note | – |
+
+The first two (`⌥⌘Y` and `⌥⌘N` on macOS) work from any app, but only while a card is waiting, and never while you're writing on it. You can change them in the [settings](#settings). The others work once you've clicked on the card. `Esc` also closes a finished card.
 
 ## Finished cards
 
