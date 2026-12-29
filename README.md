@@ -509,6 +509,12 @@ Quit Nod from its tray menu, run <code>git pull</code> and <code>npm install</co
 </details>
 
 <details>
+<summary><b>How do I remove Nod?</b></summary>
+<br>
+Untick your agents in the tray menu, or run <code>npm run setup -- all --remove</code>. Then quit Nod and close the chats that are still open, because they may go on using its scripts. After that you can delete Nod itself and <code>~/.nod</code>, where your rules and history are. Electron, which Nod runs on, also leaves a small cache in a folder named <code>Nod</code> where your system keeps app data (<code>%APPDATA%</code> on Windows).
+</details>
+
+<details>
 <summary><b>The card fades in instead of sliding. Why?</b></summary>
 <br>
 Nod follows your system's reduce-motion setting. On Windows, turn on <b>Settings → Accessibility → Visual effects → Animation effects</b> for the full motion. On macOS, turn off <b>Reduce motion</b> in <b>System Settings → Accessibility → Display</b>.
