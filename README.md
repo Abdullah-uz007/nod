@@ -503,6 +503,12 @@ Codex runs a new hook only after you approve it, which keeps other programs from
 </details>
 
 <details>
+<summary><b>How do I update Nod?</b></summary>
+<br>
+Quit Nod from its tray menu, run <code>git pull</code> and <code>npm install</code> in its folder, and start it again. If you built an installer, build a new one with <code>npm run dist</code> and open that. If the tray menu then says <b>reconnect</b> next to an agent, click it. Codex asks you to approve hooks that are new.
+</details>
+
+<details>
 <summary><b>The card fades in instead of sliding. Why?</b></summary>
 <br>
 Nod follows your system's reduce-motion setting. On Windows, turn on <b>Settings → Accessibility → Visual effects → Animation effects</b> for the full motion. On macOS, turn off <b>Reduce motion</b> in <b>System Settings → Accessibility → Display</b>.
