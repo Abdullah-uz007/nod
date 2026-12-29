@@ -403,7 +403,18 @@ The rest are in `~/.nod/config.json` (tray → **Show settings file**). Restart 
 | `hookTimeoutSec` | `600` | How long an agent waits for your answer before asking you itself |
 | `port` | `46630` | The local port Nod listens on |
 
-After you change `port` or `hookTimeoutSec`, reconnect your agents (`npm run setup -- all`, or from the tray). To keep Nod's settings somewhere else, set the `NOD_HOME` environment variable.
+After you change `port` or `hookTimeoutSec`, reconnect your agents (`npm run setup -- all`, or from the tray).
+
+### Nod's files
+
+Nod keeps them in `~/.nod`. On Windows, `~` is your user folder, such as `C:\Users\you`. To keep them somewhere else, set the `NOD_HOME` environment variable.
+
+| File | What's in it |
+|---|---|
+| `config.json` | Your settings, and the token the agents' hooks need to reach Nod |
+| `rules.json` | Your rules |
+| `history.jsonl` | The history |
+| `bridge/` | The scripts the hooks run. Nod renews them when it starts. |
 
 ## How it works
 
