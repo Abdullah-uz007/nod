@@ -382,7 +382,13 @@ Rules judge what an agent says it's about to do. They're a guard, not a sandbox,
 
 ## History
 
-Every request is recorded on your computer in `~/.nod/history.jsonl`: when, which agent and project, what it asked, how risky it was, and who answered (you, a rule, the agent's own prompt, or the timeout). Your answers to questions and your notes are kept too. Values that look like secrets, such as API keys, tokens and passwords, are masked before anything is written. Each entry carries a fingerprint of the one before it, so an entry edited or removed outside Nod shows up as a failed tamper check. Open it from **History & rules** to search it, export it as CSV or JSON, clear it, or turn it off. It keeps the latest 5,000 entries.
+Every request is recorded on your computer in `~/.nod/history.jsonl`: when, which agent and project, what it asked, how risky it was, and who answered (you, a rule, the agent's own prompt, or the timeout). Your answers to questions and your notes are kept too.
+
+- **Secrets are masked.** Values that look like API keys, tokens or passwords are masked before anything is written.
+- **Changes show.** Each entry carries a fingerprint of the one before it, so an entry edited or removed outside Nod shows up as a failed tamper check.
+- **You're in charge of it.** Open it from **History & rules** to search it, export it as CSV or JSON, clear it, or turn it off.
+
+It keeps the latest 5,000 entries.
 
 ## Settings
 
