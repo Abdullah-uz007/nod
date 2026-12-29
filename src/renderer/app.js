@@ -16,7 +16,7 @@
     allowed: { tone: 'ok', icon: 'check', text: () => 'Allowed', sub: (agent) => `${agent} is continuing` },
     always: { tone: 'ok', icon: 'check', text: () => 'Always allowed', sub: (_agent, card) => card.alwaysHint || "Won't ask again" },
     answered: { tone: 'ok', icon: 'check', text: () => 'Answer sent', sub: (_agent, card) => card.said },
-    denied: { tone: 'deny', icon: 'x', text: () => 'Denied', sub: (agent) => `${agent} will try another way` },
+    denied: { tone: 'deny', icon: 'x', text: () => 'Denied', sub: (agent, card) => card.said || `${agent} will try another way` },
     deferred: { tone: 'neutral', icon: 'back', text: (agent) => `Passed to ${agent}`, sub: () => 'Answer it there' },
     elsewhere: { tone: 'neutral', icon: 'check', text: (agent) => `Handled in ${agent}` },
     expired: {
@@ -38,6 +38,7 @@
   let shownId = null;
   let turnedTo = null; // the card you clicked on, or reached with the keyboard
   let asking = null; // the questions on the card, if it has any
+  let note = null; // the note you can send with a no, if the card takes one
   let busy = false;
   let pendingState = null;
   let armTimer = 0;
@@ -377,11 +378,17 @@
 
     const keys = settings.shortcuts || {};
     const actions = el('div', 'actions');
-    actions.append(
-      button('btn btn-deny', 'Deny', keys.deny, () => act('deny')),
-      button('btn btn-allow', card.risk.level === 'danger' ? 'Allow anyway' : 'Allow', keys.allow, () => act('allow')),
-    );
+    const no = el('div', 'split');
+    no.append(button('btn btn-deny', 'Deny', keys.deny, () => act('deny')));
+    actions.append(no, button('btn btn-allow', card.risk.level === 'danger' ? 'Allow anyway' : 'Allow', keys.allow, () => act('allow')));
     root.append(body, actions);
+
+    const deny = (text) => {
+      root.dataset.said = text;
+      act('deny', text);
+    };
+    note = window.NodNote.build(card, root, { el, button, deny });
+    no.prepend(note.opener);
   }
 
   /** Work that's done: what the agent says about it, and the way to its chat. Nothing to answer. */
@@ -463,6 +470,7 @@
     root.append(head);
     setCounter(root, total);
 
+    note = null;
     asking = card.questions ? buildQuestions(card, root) : null;
     if (card.kind === 'finished') {
       buildFinished(card, root);
@@ -542,6 +550,7 @@
       if (current) current.remove();
       shownId = null;
       asking = null;
+      note = null;
       report();
       return;
     }
@@ -634,12 +643,12 @@
     setTimeout(() => leave(node, { cards: cards.filter((c) => c.id !== id), settings }), 720);
   }
 
-  function act(action, picks) {
+  function act(action, extra) {
     if (busy || !shownId) return;
     const node = stack.querySelector('.card');
     if (!node) return;
     if (action !== 'deny' && action !== 'defer' && node.classList.contains('arming')) return;
-    api.decide(shownId, action, picks);
+    api.decide(shownId, action, extra);
   }
 
   /** Closes a finished card, or goes to its chat. A click that comes too early wasn't meant for it. */
@@ -743,6 +752,11 @@
   document.addEventListener('focusin', turn);
   window.addEventListener('focus', turn);
 
+  // The shortcuts pause while you write (see main.js).
+  const writes = (event) => event.target.tagName === 'TEXTAREA';
+  document.addEventListener('focusin', (event) => writes(event) && api.writing(shownId));
+  document.addEventListener('focusout', (event) => writes(event) && api.writing(null));
+
   document.addEventListener('keydown', (event) => {
     // Held down, Enter would go on to press the next question's button.
     if (event.repeat && event.key === 'Enter') event.preventDefault();
@@ -751,6 +765,10 @@
       if (busy) return;
       if (event.target.tagName !== 'TEXTAREA') usingKeys(true);
       asking.onKey(event);
+      return;
+    }
+    if (note?.isOpen()) {
+      if (!busy) note.onKey(event);
       return;
     }
     const key = event.key.toLowerCase();
@@ -763,7 +781,8 @@
       act('allow');
     } else if (key === 'n') {
       event.preventDefault();
-      act('deny');
+      if (!event.shiftKey) act('deny');
+      else if (!busy) note.open();
     }
   });
 

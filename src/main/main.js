@@ -78,6 +78,7 @@ let lastHeight = 0;
 let displayId = null;
 let serverError = null;
 let shortcuts = { allow: false, deny: false };
+let writingOn = null; // the card you're writing on
 let presence = null;
 let opening = false;
 let stopping = false;
@@ -278,12 +279,17 @@ function wireIpc() {
   });
   ipcMain.on('nod:decide', (event, message) => {
     if (!fromCard(event) || !message || typeof message !== 'object') return;
-    decide(String(message.id), String(message.action), message.picks);
+    decide(String(message.id), String(message.action), message.extra);
+  });
+  ipcMain.on('nod:writing', (event, id) => {
+    if (!fromCard(event)) return;
+    writingOn = id;
+    updateShortcuts();
   });
 }
 
-function decide(id, action, picks) {
-  const result = controller.decide(id, action, picks);
+function decide(id, action, extra) {
+  const result = controller.decide(id, action, extra);
   log('decide', action, result);
   if (result.ok) returnKeyboard();
   return result;
@@ -347,8 +353,9 @@ function unregisterShortcuts() {
   shortcuts = { allow: false, deny: false };
 }
 
+/** While you write on the card they're off: where Ctrl+Alt is AltGr, they're letters, not answers. */
 function updateShortcuts() {
-  const want = config.ui.shortcuts && controller.size > 0;
+  const want = config.ui.shortcuts && controller.size > 0 && controller.top().id !== writingOn;
   const active = shortcuts.allow || shortcuts.deny;
   if (want && !active) {
     shortcuts = { allow: register(config.ui.allowKey, 'allow'), deny: register(config.ui.denyKey, 'deny') };
@@ -738,9 +745,10 @@ if (DEBUG) {
     rules: () => rules.list(),
     addRule: (rule) => rules.add(rule),
     history: () => history.list(),
-    // The test plays your part here: whether you're there, and what a link opens.
+    // The test plays your part here: whether you're there, what a link opens, and your keyboard.
     powerMonitor,
     shell,
+    globalShortcut,
   };
 }
 

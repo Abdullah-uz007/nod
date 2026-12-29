@@ -55,16 +55,17 @@ class Cdp {
   await post('/v1/hooks/codex', shell('codex', 'npm test -- --watch=false'));
   await post('/v1/hooks/claude', shell('claude', 'npm publish --access public'));
   // answered by "you": start, then deny/allow via the card
-  const answer = async (route, body, action) => { const button = `document.querySelector('.card:not(.done) .${action === 'choose' ? 'option' : `btn-${action}`}')`; const p = post(route, body); for (let i = 0; i < 60 && !(await card.eval(`Boolean(${button})`)); i++) await sleep(50); await sleep(1300); await card.eval(`${button}.click()`); await p; await sleep(1200); };
-  await answer('/v1/hooks/claude', shell('claude', 'git push origin feature/checkout'), 'allow');
-  await answer('/v1/hooks/codex', demos['codex-push'].payload, 'deny');
-  await answer('/v1/hooks/claude', demos['claude-question'].payload, 'choose');
-  await answer('/v1/hooks/codex', demos['codex-patch'].payload, 'allow');
-  await answer('/v1/hooks/claude', demos['claude-web'].payload, 'allow');
+  const click = (selector) => card.eval(`document.querySelector('.card:not(.done) ${selector}').click()`);
+  const answer = async (route, body, button, note) => { const p = post(route, body); for (let i = 0; i < 60 && !(await card.eval(`Boolean(document.querySelector('.card:not(.done) ${button}'))`)); i++) await sleep(50); await sleep(1300); await click(button); if (note) { await card.send('Input.insertText', { text: note }); await click('.btn-send'); } await p; await sleep(1200); };
+  await answer('/v1/hooks/claude', shell('claude', 'git push origin feature/checkout'), '.btn-allow');
+  await answer('/v1/hooks/codex', demos['codex-push'].payload, '.btn-note', 'Push to a new branch and open a pull request');
+  await answer('/v1/hooks/claude', demos['claude-question'].payload, '.option');
+  await answer('/v1/hooks/codex', demos['codex-patch'].payload, '.btn-allow');
+  await answer('/v1/hooks/claude', demos['claude-web'].payload, '.btn-allow');
   let shot;
   await main.eval('nodDebug.openPanel()');
   const panel = await Cdp.connect(dbg, (t) => t.type === 'page' && t.url.includes('panel.html'));
-  for (const [scheme, tab, height] of [['dark', 'history', 600], ['light', 'history', 600], ['dark', 'rules', 820]]) {
+  for (const [scheme, tab, height] of [['dark', 'history', 692], ['light', 'history', 692], ['dark', 'rules', 820]]) {
     await panel.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
     await panel.eval(`document.querySelector('#tab-${tab}').click()`);
     await sleep(400);

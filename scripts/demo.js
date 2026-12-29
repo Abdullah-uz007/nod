@@ -16,6 +16,7 @@ const brand = require('../src/core/brand');
 const { loadConfig } = require('../src/core/config');
 const { demoPayloads, demoFinish } = require('../src/core/demo');
 const { AGENT_NAMES, normalize } = require('../src/core/normalize');
+const { NOTE_LEAD } = require('../src/core/decisions');
 
 const DEFAULT = ['claude-bash', 'claude-question', 'codex-patch', 'codex-push', 'claude-finished'];
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -59,7 +60,7 @@ function describe({ status, text }) {
   const answers = decision.updatedInput?.answers;
   if (answers) return green(`answered: ${Object.values(answers).join(' / ')}`);
   if (decision.behavior === 'allow') return green(decision.updatedPermissions ? 'always allowed' : 'allowed');
-  if (decision.behavior === 'deny') return red('denied');
+  if (decision.behavior === 'deny') return red(['denied', decision.message.split(NOTE_LEAD)[1]].filter(Boolean).join(': '));
   return text;
 }
 

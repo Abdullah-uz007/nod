@@ -30,6 +30,7 @@ const SCENES = [
   { file: 'hero-light.png', theme: 'light', demos: ['claude-bash', 'codex-patch'] },
   { file: 'claude-command-dark.png', theme: 'dark', demos: ['claude-bash'] },
   { file: 'claude-command-light.png', theme: 'light', demos: ['claude-bash'] },
+  { file: 'claude-note-dark.png', theme: 'dark', demos: ['claude-bash'], note: 'Use pnpm, not npm' },
   { file: 'claude-question-dark.png', theme: 'dark', demos: ['claude-question'] },
   // The first question is answered, and the second has two answers ticked.
   { file: 'claude-questions-light.png', theme: 'light', demos: ['claude-questions'], choose: [0, 0, 2] },
@@ -63,6 +64,7 @@ const SCENES = [
   },
   { file: 'outcome-allowed-dark.png', theme: 'dark', demos: ['claude-bash'], outcome: 'allowed' },
   { file: 'outcome-denied-light.png', theme: 'light', demos: ['codex-push'], outcome: 'denied' },
+  { file: 'outcome-note-dark.png', theme: 'dark', demos: ['claude-bash'], note: 'Use pnpm, not npm', outcome: 'denied' },
 ];
 
 const filter = process.argv.slice(2).find((a) => !a.startsWith('-') && !a.endsWith('.js'));
@@ -104,6 +106,7 @@ async function shoot(scene) {
     const failsafe = setTimeout(() => finish(new Error(`timed out: ${scene.file}`)), 20000);
     let height = 0;
     let settle = null;
+    let ready = false;
 
     function finish(error) {
       clearTimeout(failsafe);
@@ -115,15 +118,31 @@ async function shoot(scene) {
       else resolve();
     }
 
+    async function click(selector, index = 0) {
+      await win.webContents.executeJavaScript(`document.querySelectorAll('${selector}')[${index}].click()`);
+      await new Promise((r) => setTimeout(r, 600));
+    }
+
+    /** Brings the card into the state the scene is about. */
+    async function prepare() {
+      for (const option of scene.choose || []) await click('.question:not([inert]) .option', option);
+      if (scene.note) {
+        await click('.btn-note');
+        await win.webContents.insertText(scene.note);
+        if (scene.outcome) await click('.btn-send');
+      }
+      if (scene.outcome) win.webContents.send('nod:outcome', { id: cards[0].id, outcome: scene.outcome, hold: true });
+      await new Promise((r) => setTimeout(r, 600));
+    }
+
     async function capture() {
       try {
-        ipcMain.removeListener('nod:size', onSize);
-        for (const option of scene.choose || []) {
-          await win.webContents.executeJavaScript(`document.querySelectorAll('.question:not([inert]) .option')[${option}].click()`);
-          await new Promise((r) => setTimeout(r, 600));
-        }
+        ready = true;
         const dbg = win.webContents.debugger;
         dbg.attach('1.3');
+        await dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+        await prepare();
+        ipcMain.removeListener('nod:size', onSize);
         await dbg.sendCommand('Emulation.setDeviceMetricsOverride', {
           width: WIDTH,
           height: Math.ceil(height),
@@ -151,20 +170,21 @@ async function shoot(scene) {
           shortcuts: { allow: 'Ctrl+Alt+Y', deny: 'Ctrl+Alt+N' },
         },
       });
-      if (scene.outcome) event.sender.send('nod:outcome', { id: cards[0].id, outcome: scene.outcome, hold: true });
     }
 
-    // Wait until the reported height stops changing, then capture at 2x.
+    // Wait until the reported height stops changing, then prepare the card and capture it at 2x.
     function onSize(event, h) {
       if (event.sender !== win.webContents || !h) return;
       height = h;
       win.setContentSize(WIDTH, Math.ceil(h));
       clearTimeout(settle);
-      settle = setTimeout(capture, SETTLE_MS);
+      if (!ready) settle = setTimeout(capture, SETTLE_MS);
     }
 
     ipcMain.on('nod:ready', onReady);
     ipcMain.on('nod:size', onSize);
+    // A blinking cursor would make every picture of a text field a different one.
+    win.webContents.on('dom-ready', () => win.webContents.insertCSS('* { caret-color: transparent; }'));
     win.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'));
   });
 }

@@ -120,7 +120,7 @@
     if (filter === 'denied' && !['denied', 'rule-denied'].includes(e.outcome)) return false;
     if (filter === 'rules' && e.by !== 'rule') return false;
     if (!query) return true;
-    return `${e.subject} ${e.project || ''} ${e.title} ${e.agentName || ''}`.toLowerCase().includes(query);
+    return `${e.subject} ${e.note || ''} ${e.project || ''} ${e.title} ${e.agentName || ''}`.toLowerCase().includes(query);
   }
 
   function historyRow(e) {
@@ -145,6 +145,11 @@
     if (e.risk && e.risk !== 'none' && e.reasons && e.reasons.length) what.append(el('div', 'reasons', e.reasons.join(' · ')));
     if (e.rule && e.rule.action === 'ask') {
       what.append(el('div', 'reasons', e.rule.note || `Your rule: always ask about ${e.rule.pattern}`));
+    }
+    if (e.note) {
+      const note = el('div', 'said', `You said: ${e.note}`);
+      note.title = e.note;
+      what.append(note);
     }
 
     const result = el('div', 'result');

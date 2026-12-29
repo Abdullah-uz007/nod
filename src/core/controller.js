@@ -5,7 +5,7 @@
 
 const { EventEmitter } = require('node:events');
 const { normalize } = require('./normalize');
-const { buildResponse, buildCheck, ACTIONS, DENY_MESSAGE } = require('./decisions');
+const { buildResponse, buildCheck, readNote, denial, ACTIONS } = require('./decisions');
 const { denyMessage } = require('./rules');
 const { answersTo } = require('./questions');
 
@@ -215,10 +215,11 @@ class Controller extends EventEmitter {
   /**
    * Answers the card on top. Only the visible card can be answered, and only a no works before
    * it has been on screen for the arming delay.
-   * @param {object[]} [picks]  What you chose, when the card asks questions (see questions.js).
+   * @param {object[]|string} [extra]  What goes with it: your choices, when the card asks questions
+   *   (see questions.js), or a note for the agent with your no.
    * @returns {{ok: true, outcome: string} | {ok: false, reason: string}}
    */
-  decide(id, action, picks) {
+  decide(id, action, extra) {
     const entry = this.top();
     if (!entry || entry.id !== id) return { ok: false, reason: 'not-current' };
     if (!ACTIONS.includes(action)) return { ok: false, reason: 'unknown-action' };
@@ -230,7 +231,7 @@ class Controller extends EventEmitter {
     if (action !== 'deny' && action !== 'defer') {
       if (!entry.shownAt || this.now() - entry.shownAt < this.armFor(entry)) return { ok: false, reason: 'arming' };
     }
-    const answers = action === 'answer' ? answersTo(questions, picks) : null;
+    const answers = action === 'answer' ? answersTo(questions, extra) : null;
     if (action === 'answer' && !answers) return { ok: false, reason: 'no-answer' };
     if (action === 'always' && entry.card.private?.rule && this.rules && typeof this.rules.add === 'function') {
       try {
@@ -239,9 +240,12 @@ class Controller extends EventEmitter {
         /* the rule couldn't be saved; the answer still goes through */
       }
     }
+    const note = action === 'deny' ? readNote(entry.agent, extra) : '';
+    const message = action === 'deny' ? denial(note) : undefined;
     const body = entry.held
-      ? buildCheck(action, action === 'deny' ? DENY_MESSAGE : undefined)
+      ? buildCheck(action, message)
       : buildResponse(entry.agent, action, {
+          message,
           suggestion: entry.card.private?.suggestion || null,
           // Nothing else from the input goes back: the model could have written it in your name.
           input: answers && { questions: entry.payload.tool_input.questions, answers },
@@ -251,7 +255,9 @@ class Controller extends EventEmitter {
     entry.unfollow?.();
     if (delivered && entry.held && action === 'allow') this.keepYes(entry.held);
     const outcome = delivered ? OUTCOME_FOR[action] : 'elsewhere';
-    this.emit('decided', { card: entry.card, outcome, by: 'you', rule: entry.rule, waitedMs: this.now() - entry.receivedAt, answers });
+    // What you wrote or chose only counts if the agent was still there to hear it.
+    const said = delivered && { answers, note };
+    this.emit('decided', { card: entry.card, outcome, by: 'you', rule: entry.rule, waitedMs: this.now() - entry.receivedAt, ...said });
     this.emit('outcome', { id, outcome });
     this.emit('change');
     return { ok: true, outcome };

@@ -36,7 +36,7 @@ While you work, keep your real settings out of it by pointing these at scratch f
 | `npm test` | Unit and integration tests. They take seconds and use temporary folders. |
 | `npm run e2e` | Starts the real app with throwaway settings and clicks through it. Run it when you change `src/main` or `src/renderer`. To test a packaged build instead, set `NOD_E2E_APP` to its executable, such as `dist/win-unpacked/Nod.exe`. |
 | `npm run screenshots` | Re-renders every card into `docs/images`. If you change how cards look, include before and after images in your pull request. |
-| `node scripts/verify-rules.js` | Runs the real Claude Code and Codex and checks that rules hold in every mode, that answers to Claude Code's questions arrive, and that finished cards say the right things. No account needed: a stand-in model on your computer asks for one harmless action. Run it when you change the rules, the questions, the finished cards or the hooks, and after an agent updates. `--only question` runs only the checks with that word in their name. |
+| `node scripts/verify-rules.js` | Runs the real Claude Code and Codex and checks that rules hold in every mode, that notes and answers to Claude Code's questions arrive, and that finished cards say the right things. No account needed: a stand-in model on your computer asks for one harmless action. Run it when you change the rules, the questions, the finished cards or the hooks, and after an agent updates. `--only question` runs only the checks with that word in their name. |
 | `node scripts/verify-claude.js` | A live check of a real request from your installed Claude Code. It denies everything it's asked, and uses a little of your Claude usage. |
 
 ## Project layout

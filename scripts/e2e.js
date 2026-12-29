@@ -18,6 +18,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const electron = require('electron');
 const { demoPayloads, demoFinish } = require('../src/core/demo');
+const { DENY_MESSAGE, NOTE_LEAD } = require('../src/core/decisions');
 const { codexShells } = require('../test/helpers');
 
 const ROOT = path.join(__dirname, '..');
@@ -65,7 +66,12 @@ function request(port, token, { method = 'POST', route, body, signal }) {
   return answer;
 }
 
-const KEYS = { Enter: { windowsVirtualKeyCode: 13, text: '\r' }, ArrowDown: { windowsVirtualKeyCode: 40 } };
+const KEYS = {
+  Enter: { windowsVirtualKeyCode: 13, text: '\r' },
+  Escape: { windowsVirtualKeyCode: 27 },
+  ArrowDown: { windowsVirtualKeyCode: 40 },
+  '.': { windowsVirtualKeyCode: 190, text: '.' },
+};
 
 class Cdp {
   static async connect(debugPort, match = (t) => t.type === 'page' && t.url.includes('renderer/index.html')) {
@@ -121,14 +127,15 @@ class Cdp {
     for (const type of ['mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
   }
 
-  async press(key, { heldMs = 0 } = {}) {
+  async press(key, { heldMs = 0, shift = false } = {}) {
     const { windowsVirtualKeyCode, text } = KEYS[key] || { windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), text: key };
-    const down = { type: 'keyDown', key, windowsVirtualKeyCode, text };
+    const modifiers = shift ? 8 : 0;
+    const down = { type: 'keyDown', key, windowsVirtualKeyCode, text, modifiers };
     await this.send('Input.dispatchKeyEvent', down);
     for (const until = Date.now() + heldMs; Date.now() < until; await sleep(40)) {
       await this.send('Input.dispatchKeyEvent', { ...down, autoRepeat: true });
     }
-    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode });
+    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode, modifiers });
   }
 
   async type(text) {
@@ -326,6 +333,98 @@ async function main() {
       await cdp.click(topCard('.title'));
       await cdp.press('n');
       assert.equal(JSON.parse((await second).body).hookSpecificOutput.decision.behavior, 'deny');
+    });
+
+    const noteField = topCard('.note textarea');
+    const writing = () => cdp.waitFor(`document.activeElement === ${noteField}`, 'the note field to have the keyboard');
+    const visible = (selector) => cdp.eval(`${topCard(selector)}.checkVisibility()`);
+    const decisionOf = async (pending) => JSON.parse((await pending).body).hookSpecificOutput.decision;
+    const stillWaits = async (pending, why) => {
+      const state = await Promise.race([pending.then(() => 'answered'), sleep(250).then(() => 'still waiting')]);
+      assert.equal(state, 'still waiting', why);
+    };
+
+    await step('Deny with a note: the agent hears what to do instead', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
+      await cdp.waitFor(topCard('.btn-note'), 'the card');
+      await cdp.click(topCard('.btn-note'));
+      await writing();
+      assert.deepEqual([await visible('.btn-send'), await visible('.btn-allow'), await visible('.links')], [true, false, false]);
+      // On the card, y and n are answers. Here they are letters, and only Enter sends them.
+      await cdp.type('Use pnpm, not any npm.');
+      await cdp.press('Enter', { shift: true });
+      await cdp.type('And only in packages/web');
+      await stillWaits(pending, 'typing is no answer');
+      await cdp.press('Enter');
+      const note = 'Use pnpm, not any npm.\nAnd only in packages/web';
+      assert.deepEqual(await decisionOf(pending), { behavior: 'deny', message: NOTE_LEAD + note });
+      await cdp.waitFor(`document.querySelector('.outcome-text')?.textContent === 'Denied'`, 'the outcome');
+      assert.equal(await cdp.eval(`document.querySelector('.outcome-sub').textContent`), note);
+    });
+
+    await step('Back from the note: your words stay in the field, and a plain no leaves them out', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const pending = request(port, token, { route: '/v1/hooks/codex', body: demos['codex-push'].payload });
+      await cdp.waitFor(topCard('.btn-note'), 'the card');
+      await cdp.click(topCard('.title'));
+      await cdp.press('N', { shift: true });
+      await writing();
+      await cdp.type('Open a pull request');
+      await cdp.press('Escape');
+      await cdp.waitFor(`document.activeElement === ${topCard('.btn-note')}`, 'the button to have the keyboard again');
+      assert.deepEqual([await visible('.btn-send'), await visible('.btn-allow'), await visible('.links')], [false, true, true]);
+      await cdp.press('Enter');
+      await writing();
+      assert.equal(await cdp.eval(`${noteField}.value`), 'Open a pull request');
+      await sleep(300);
+      // The second half of a double click on Back ends up on Deny.
+      await cdp.click(topCard('.btn-back'));
+      await cdp.click(topCard('.btn-deny'));
+      await stillWaits(pending, 'a double click on Back is no answer');
+      await cdp.click(topCard('.btn-deny'));
+      assert.equal((await decisionOf(pending)).message, DENY_MESSAGE);
+    });
+
+    await step('While you write on a card, its global shortcuts are off', async () => {
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      // Not the real ones: they would catch your own keys while this runs.
+      await main.eval(`
+        nodDebug.keys = [];
+        nodDebug.globalShortcut.register = (key) => { nodDebug.keys.push(key); return true; };
+        nodDebug.globalShortcut.unregister = (key) => { nodDebug.keys = nodDebug.keys.filter((other) => other !== key); };
+        0`);
+      const active = async (count, when) => {
+        for (const until = Date.now() + 2000; (await main.eval('nodDebug.keys.length')) !== count; await sleep(30)) assert.ok(Date.now() < until, `${count} shortcuts ${when}`);
+      };
+      const shortcuts = (await main.eval('nodDebug.menu()')).map((m) => m.label).find((label) => label.startsWith('Shortcuts'));
+      await main.eval(`nodDebug.click(${JSON.stringify(shortcuts)})`);
+      const first = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
+      await cdp.waitFor(topCard('.btn-note'), 'the card');
+      await active(2, 'while a card waits');
+      await cdp.click(topCard('.btn-note'));
+      await active(0, 'while you write');
+      await cdp.eval(`${noteField}.blur()`);
+      await active(2, 'when the keyboard is somewhere else');
+      await cdp.click(noteField);
+      await active(0, 'when you write on');
+      const second = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-question'].payload });
+      await cdp.waitFor(`${topCard('.counter')}?.textContent === '1 of 2'`, 'the 1 of 2 counter');
+      await active(0, 'when another request comes in');
+      await cdp.press('Escape');
+      await active(2, 'back at the buttons');
+      await cdp.press('Enter');
+      await active(0, 'in the field again');
+      await cdp.press('Enter');
+      assert.equal((await decisionOf(first)).message, DENY_MESSAGE, 'nothing written is a plain no');
+      await active(2, 'on the next card');
+      await cdp.waitFor(topCard('.own textarea'), 'the question');
+      await cdp.click(topCard('.own textarea'));
+      await active(0, 'while you write your own answer');
+      await cdp.eval(`${topCard('.link-defer')}.click()`);
+      await second;
+      await active(0, 'without a card');
+      await main.eval(`nodDebug.click(${JSON.stringify(shortcuts)})`);
     });
 
     await step('If the agent hangs up, the card goes away', async () => {
@@ -729,6 +828,15 @@ async function main() {
         assert.equal(code, 0);
         assert.equal(answer ? answer.permissionDecision : null, expected);
       }
+      await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
+      const hook = startHook(hooks.codexCheck, beforeAction(codexShell('git push origin main'), 'default'));
+      await cdp.waitFor(topCard('.btn-note'), 'the card', 15000);
+      await cdp.click(topCard('.btn-note'));
+      await writing();
+      await cdp.type('Open a pull request');
+      await sleep(300);
+      await cdp.click(topCard('.btn-send'));
+      assert.equal((await hook).answer.permissionDecisionReason, `${NOTE_LEAD}Open a pull request`);
     });
 
     await step('An allow rule answers simple commands, never chained ones', async () => {
@@ -774,6 +882,8 @@ async function main() {
       assert.match(passedOn, /^Which layout[^→]*\nWhich ways[^→]*\nWho [^→]*$/);
       assert.match(answered, /^Which layout.* → One page \(Recommended\)\nWhich ways.* → Cards, PayPal, any money order\nWho .* → 10% of visitors$/);
       assert.equal(ruleButtons, 0, 'rules have nothing to do with questions');
+      const notes = await panel.eval(`[...document.querySelectorAll('.said')].map((n) => n.textContent)`);
+      assert.deepEqual(notes, ['You said: Open a pull request', 'You said: Use pnpm, not any npm.\nAnd only in packages/web']);
       await panel.eval(`document.querySelector('#tab-rules').click()`);
       await panel.waitFor(`document.querySelectorAll('#rule-list .rule').length === 4`, 'the four rules');
       assert.deepEqual(await panel.eval(`[...document.querySelectorAll('#rule-list .chip')].map((n) => n.textContent)`), ['Never allow', 'Always ask', 'Always allow', 'Always allow']);

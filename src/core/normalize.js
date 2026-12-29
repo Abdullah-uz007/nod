@@ -8,6 +8,7 @@ const { parsePatch } = require('./patch');
 const { assessRisk } = require('./risk');
 const { str, baseName, displayPath } = require('./paths');
 const { readQuestions } = require('./questions');
+const { MAX_NOTE } = require('./decisions');
 
 const AGENT_NAMES = Object.freeze({ claude: 'Claude Code', codex: 'Codex' });
 
@@ -435,6 +436,7 @@ function normalize(agent, payload, { now = Date.now(), timeoutMs = 600000 } = {}
     alwaysAllow: always ? { label: always.label, hint: always.hint } : null,
     receivedAt: now,
     timeoutMs,
+    noteMax: MAX_NOTE[agent],
   };
   card.risk = assessRisk(card);
   Object.defineProperty(card, 'private', {

@@ -85,7 +85,7 @@ function summarize(card, target, answers) {
   return card.toolName || card.title || '';
 }
 
-function makeEntry({ card, outcome, by, rule = null, waitedMs = 0, answers = null, now }) {
+function makeEntry({ card, outcome, by, rule = null, waitedMs = 0, answers = null, note = '', now }) {
   const target = targetOf(card);
   return {
     id: crypto.randomBytes(6).toString('hex'),
@@ -104,6 +104,8 @@ function makeEntry({ card, outcome, by, rule = null, waitedMs = 0, answers = nul
     by: BY.includes(by) ? by : 'you',
     rule: rule ? { id: rule.id, action: rule.action, pattern: rule.pattern, ...(rule.builtIn && { note: rule.note }) } : null,
     waitedMs: Math.max(0, Math.round(Number(waitedMs) || 0)),
+    // What you told the agent with your no.
+    ...(note && { note: clip(redact(note), MAX_SUBJECT) }),
   };
 }
 
@@ -143,7 +145,7 @@ function csvCell(value) {
 }
 
 function toCSV(entries) {
-  const columns = ['time', 'agent', 'project', 'kind', 'title', 'request', 'risk', 'outcome', 'answered by', 'rule', 'seconds waited'];
+  const columns = ['time', 'agent', 'project', 'kind', 'title', 'request', 'risk', 'outcome', 'answered by', 'rule', 'seconds waited', 'note'];
   const rows = entries.map((e) => [
     new Date(e.t).toISOString(),
     e.agentName || e.agent,
@@ -156,6 +158,7 @@ function toCSV(entries) {
     e.by,
     e.rule ? e.rule.pattern : '',
     (e.waitedMs / 1000).toFixed(1),
+    e.note,
   ]);
   return [columns, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
@@ -188,10 +191,10 @@ class History {
   }
 
   /** Adds an entry, unless history is turned off. Never throws: history must not break answers. */
-  record({ card, outcome, by, rule = null, waitedMs = 0, answers = null }) {
+  record({ card, outcome, by, rule = null, waitedMs = 0, answers = null, note = '' }) {
     if (!this.enabled || !card) return null;
     try {
-      const entry = makeEntry({ card, outcome, by, rule, waitedMs, answers, now: this.now() });
+      const entry = makeEntry({ card, outcome, by, rule, waitedMs, answers, note, now: this.now() });
       if (this.lastHash === undefined) {
         const existing = this.readAll();
         this.lastHash = existing.length ? existing[existing.length - 1].hash || GENESIS : GENESIS;
