@@ -306,6 +306,30 @@ One set of rules covers every agent. Add them in **History & rules**, from any p
 
 In a rule, `*` stands for any text, so `git push*` covers `git push --force` too. For files, an always-allow rule with `docs/*` covers only what's directly in `docs`, and `docs/**` covers the folders in it as well. In never-allow and always-ask rules, `docs/*` already covers everything in it.
 
+<details>
+<summary><b>What rules look like in <code>rules.json</code></b></summary>
+
+<br>
+
+```json
+{
+  "version": 1,
+  "rules": [
+    { "action": "deny", "kind": "edit", "pattern": ".env*" },
+    { "action": "ask", "kind": "shell", "pattern": "git push*", "note": "I want to see every push" },
+    { "action": "allow", "kind": "shell", "pattern": "npm test*", "project": "/Users/you/acme-web" }
+  ]
+}
+```
+
+- `action`: `deny` (never allow), `ask` (always ask) or `allow` (always allow).
+- `kind`: `shell` for commands, `edit` or `read` for files, `web` for websites, `mcp` for MCP tools, or `any`, but not in an allow rule.
+- `project`, `agent` (`claude` or `codex`) and `note` can be left out. Without the first two, a rule holds in every project and for both agents.
+
+Nod uses the new rules as soon as you save the file.
+
+</details>
+
 <p align="center">
   <img src="docs/images/codex-always-ask-dark.png" width="420" alt="A card for git push --force from Codex. Under the red warning it says: Your rule: always ask about git push*. I want to see every push. At the bottom: Codex is waiting. No answer means no.">
 </p>
