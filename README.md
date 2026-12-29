@@ -346,7 +346,7 @@ Most settings are in the tray menu: position (top right, top center, bottom righ
 
 The rest are in `~/.nod/config.json` (tray → **Show settings file**). Restart Nod after you edit it.
 
-| Setting | Default | |
+| Setting | Default | What it sets |
 |---|---|---|
 | `ui.allowKey`, `ui.denyKey` | `CommandOrControl+Alt+Y`, `CommandOrControl+Alt+N` | Global shortcuts, in [Electron's accelerator format](https://www.electronjs.org/docs/latest/api/accelerator). On many European keyboard layouts `Ctrl+Alt` works as AltGr and types characters, so pick something like `CommandOrControl+Shift+F9` there. |
 | `ui.finishedAfterSec` | `60` | How many seconds an agent has to work for a finished card. `0` means every time, `null` never. |
