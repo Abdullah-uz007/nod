@@ -529,13 +529,14 @@ It sees only what the agent reports, such as the command, the edit or the questi
 ## Develop
 
 ```sh
-npm start              # run Nod from source
-npm test               # unit and integration tests (seconds)
-npm run e2e            # starts the real app and clicks through it
-npm run demo           # sends sample requests to a running Nod
-npm run screenshots    # re-renders the card images in docs/images
-npm run screenshots:panel  # re-renders the History & rules images
-npm run dist           # builds an installer for this OS into dist/
+npm start                     # run Nod from source
+npm test                      # unit and integration tests (seconds)
+npm run e2e                   # starts the real app and clicks through it
+node scripts/verify-rules.js  # checks rules, questions and notes with the real Claude Code and Codex
+npm run demo                  # sends sample requests to a running Nod
+npm run screenshots           # re-renders the card images in docs/images
+npm run screenshots:panel     # re-renders the History & rules images
+npm run dist                  # builds an installer for this OS into dist/
 ```
 
 Set `NOD_DEBUG=1` for logs and DevTools. Point `NOD_HOME`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME` at scratch folders to keep your real settings out of it.
