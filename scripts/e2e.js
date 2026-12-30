@@ -960,6 +960,16 @@ async function main() {
       assert.equal(res.status, 401);
     });
 
+    await step('Quit Nod exits the app from the tray', async () => {
+      const exited = new Promise((resolve) => app.once('exit', (code) => resolve(code)));
+      // Disconnect the inspector before Electron exits so it never waits for the debugger.
+      await main.eval("setTimeout(() => nodDebug.click('Quit Nod'), 0); true");
+      main.close();
+      const code = await Promise.race([exited, sleep(5000).then(() => 'timeout')]);
+      assert.notEqual(code, 'timeout', 'Quit Nod left the app running');
+      assert.equal(code, 0);
+    });
+
     console.log(`\n${results.length} checks passed.`);
   } catch (err) {
     console.error(`\nFAILED: ${err.message}`);
@@ -969,7 +979,7 @@ async function main() {
     cdp?.close();
     main?.close();
     panel?.close();
-    stopApp(app);
+    if (app.exitCode === null && app.signalCode === null) stopApp(app);
     await sleep(500);
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     fs.rmSync(agentHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

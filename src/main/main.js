@@ -836,7 +836,8 @@ if (!app.requestSingleInstanceLock()) {
     controller?.releaseAll();
     Promise.race([server.stop(), new Promise((resolve) => setTimeout(resolve, 1500))]).finally(() => {
       tray?.destroy();
-      app.quit();
+      // Electron can ignore a second quit while it's still handling the cancelled one.
+      setTimeout(() => app.quit(), 0);
     });
   });
   app.whenReady().then(start, (err) => {

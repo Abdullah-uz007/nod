@@ -235,6 +235,7 @@ Without a never-allow or always-ask rule in play, every path below ends at the a
 |---|---|
 | Nod isn't running | Claude Code's connection is refused, which is a non-blocking error, so its dialog appears. The bridge prints nothing and exits 0, so Codex's prompt appears. |
 | Nod is paused from the tray | Nod answers at once with no decision, so the agent's prompt appears. |
+| You choose **Quit Nod** | Nod releases waiting requests and gives the server up to 1.5 seconds to close. It retries the quit on the next event loop turn because Electron can ignore it during the first quit. The end-to-end test checks that the process exits. |
 | You don't answer within the timeout (10 minutes by default) | The agent gives up on the hook and shows its prompt. The card closes as "Timed out". |
 | You answer in Claude Code's own window first | Nod sees it in the chat's transcript, and the card closes. |
 | The agent hangs up (you pressed Esc in Codex, or closed the session) | Nod notices the closed connection, and the card closes. |

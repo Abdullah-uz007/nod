@@ -269,6 +269,7 @@ Some hooks also have a `statusMessage`, the text the agent shows while it waits.
 | Answer a question from Claude Code | Click an option, or write your own answer. With several questions, several answers or previews to compare, choose first and then press **Send**. |
 | Answer in the agent | Click **Answer in Claude Code** or **Answer in Codex**. The agent's own prompt takes over. |
 | Take a break | Tray → **Pause**. Agents ask you directly until you resume. Your never-allow rules still hold. |
+| Close Nod | Tray → **Quit Nod**. Nod hands back waiting requests without approving them. You can start it again right away. |
 | Stop all agents | Tray → **Stop everything**. No agent can do anything until you choose **Let agents work again** (see [below](#stop-everything)). |
 | Review answers and set rules | Tray → **History & rules…** |
 | See some sample cards | Tray → **Show a demo**. Nothing in it is real, so any answer is fine. |
