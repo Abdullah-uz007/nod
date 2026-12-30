@@ -64,6 +64,7 @@ src/main/                 Electron: window, tray, shortcuts, dialogs
 src/renderer/             The card and the History & rules window: plain HTML, CSS, and JavaScript
 scripts/                  Setup and demo CLIs, end-to-end test, live checks, screenshots, icons
 docs/DESIGN.md            How it all fits together, and why
+AGENTS.md                 Instructions for coding agents that work on Nod (CLAUDE.md points to it)
 ```
 
 ## Adding an agent
