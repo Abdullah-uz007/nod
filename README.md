@@ -578,6 +578,8 @@ docs/            the system design, how to record a demo, and the images in this
 assets/          the app and tray icons
 ```
 
+Working on it with Claude Code or Codex? Both read [AGENTS.md](AGENTS.md) by themselves. It has the rules, the commands, and how two agents share the project without getting in each other's way.
+
 Forking it for yourself under another name? Change `src/core/brand.js`, plus `name`, `productName`, and `build.appId` in `package.json`.
 
 This is a personal project, so I can't promise to take feature requests, but bug reports and fixes are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
