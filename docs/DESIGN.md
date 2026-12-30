@@ -390,7 +390,8 @@ Every request and its outcome is added to `~/.nod/history.jsonl` on your compute
 
 ## UX spec
 
-- **Card:** 380 px wide with a 18 px radius. It shows the agent and project at the top, then a title and plain-language summary, then the details (command, diff, file preview, or URL), then actions.
+- **Tray menu:** The first line shows Nod's status. **Stop everything** sits on its own. **Pause cards** changes to **Resume cards** when you pause. Agent connections stay in the main menu, with card preferences and the config file under **Settings**.
+- **Card:** 380 px wide with an 18 px radius. It shows the agent and project at the top, then a title and plain-language summary, then the details (command, diff, file preview, or URL), then actions.
 - **Actions:** **Deny** and **Allow** (primary), plus **Always allow** when Claude Code suggests a rule, and **Answer in Claude Code** or **Answer in Codex**, which hands the decision back. A card for an action that Codex is holding says "Codex is waiting. No answer means no." instead, because there's no prompt to go back to.
 - **Notes:** the speech bubble next to **Deny** opens a text field on the card, and the buttons become **Back** and **Deny with note**. The bubble is on the far side of **Allow**, so a click that misses it lands on **Deny**. **Back** keeps what you wrote, but only this field sends it. Without any words it's a plain no.
 - **Questions:** the question is the title, and every option is a button with its explanation. One question with one choice is a single click. Several questions become tabs, and "choose all that apply" becomes checkboxes. Then nothing goes out until every question has an answer and you press **Send**, and the same goes for options with a preview, so you can compare them first. The last row takes your own words. Previews are shown as text. Claude Code can also send small web pages as previews, and the card never draws those, because they could look like anything.

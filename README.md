@@ -151,7 +151,7 @@ Then try it without an agent:
 npm run demo
 ```
 
-To have Nod start with your computer instead of running it from a terminal, build an installer for your system with `npm run dist` (it lands in `dist/`), install it, and turn on **Open at login** in the tray menu. The installer isn't code-signed, so the first run needs a click-through:
+To have Nod start with your computer instead of running it from a terminal, build an installer for your system with `npm run dist` (it lands in `dist/`), install it, and choose **Settings → Open at login** in the tray menu. The installer isn't code-signed, so the first run needs a click-through:
 
 - **Windows:** if SmartScreen warns you, choose **More info**, then **Run anyway**.
 - **macOS:** the first time, open **System Settings → Privacy & Security** and choose **Open Anyway** for Nod.
@@ -268,7 +268,7 @@ Some hooks also have a `statusMessage`, the text the agent shows while it waits.
 | Always allow | Saves a rule so the agent won't ask again: on a Claude Code card, the rule Claude Code suggested (such as `Bash(npm install:*)`); on a Codex card, a Nod rule for that command. |
 | Answer a question from Claude Code | Click an option, or write your own answer. With several questions, several answers or previews to compare, choose first and then press **Send**. |
 | Answer in the agent | Click **Answer in Claude Code** or **Answer in Codex**. The agent's own prompt takes over. |
-| Take a break | Tray → **Pause**. Agents ask you directly until you resume. Your never-allow rules still hold. |
+| Take a break | Tray → **Pause cards**. Agents ask you directly until you choose **Resume cards**. Your never-allow rules still hold. |
 | Close Nod | Tray → **Quit Nod**. Nod hands back waiting requests without approving them. You can start it again right away. |
 | Stop all agents | Tray → **Stop everything**. No agent can do anything until you choose **Let agents work again** (see [below](#stop-everything)). |
 | Review answers and set rules | Tray → **History & rules…** |
@@ -300,7 +300,7 @@ The first two (`⌥⌘Y` and `⌥⌘N` on macOS) work from any app, but only whi
 When an agent has worked for a minute or more, a card tells you that it's done: what it did, in its own words, how long it took, and which files changed. **Open chat** brings up that chat in the Claude or Codex app. A chat in a terminal or an editor has no such button, because Nod can't find its window.
 
 - **There's nothing to answer.** The card leaves after 30 seconds, but only counts the time while you're at the computer. Requests and questions always come first.
-- **You choose when it comes.** Tray → **Finished card**: after 1 minute of work, after 5, every time, or never.
+- **You choose when it comes.** Tray → **Settings → Finished card**: after 1 minute of work, after 5, every time, or never.
 - **It comes when the work is really over.** While subagents are still busy, there's no card. When a long job runs in the background, the card waits for that too, up to 5 minutes. Something that keeps running, like a dev server, is named on the card.
 - **It goes when the chat goes on.** Once you write the next message, the card has done its job.
 - **It's only for chats you write in.** `claude -p`, `codex exec` and chats that run on a schedule don't bring up cards. Neither does work you stopped yourself.
@@ -323,7 +323,7 @@ For when an agent does something you didn't want, or you just need them all to h
 - **Agents don't look for a way around it.** Claude Code's turn ends on the spot. Codex can't be ended from outside, so it's told to stop and wait for you.
 - **They don't start again by themselves.** Once they can work again, tell each one to go on.
 
-**Pause** is something else: it turns off the cards, and the agents go on working.
+**Pause cards** hides cards while agents keep working. Choose **Resume cards** to see them again.
 
 What it can't stop is a command that's already running, an agent on another computer or in the cloud, and what [rules can't see](#what-rules-cant-see) either. If it may not reach one of your agents, for example because that agent isn't connected, the label says so.
 
@@ -412,9 +412,9 @@ It keeps the latest 5,000 entries.
 
 ## Settings
 
-Most settings are in the tray menu: position (top right, top center, bottom right, or bottom center), appearance (match system, dark, or light), sound, finished cards, notes when a rule answers, shortcuts, and open at login. History is turned on or off in **History & rules**.
+Open **Settings** in the tray menu to change these options: position (top right, top center, bottom right, or bottom center), appearance (match system, dark, or light), sound, finished cards, notes when a rule answers, shortcuts, and open at login. History is turned on or off in **History & rules**.
 
-The rest are in `~/.nod/config.json` (tray → **Show settings file**). Restart Nod after you edit it.
+The rest are in `~/.nod/config.json` (tray → **Settings → Show settings file**). Restart Nod after you edit it.
 
 | Setting | Default | What it sets |
 |---|---|---|

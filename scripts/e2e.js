@@ -397,7 +397,8 @@ async function main() {
       const active = async (count, when) => {
         for (const until = Date.now() + 2000; (await main.eval('nodDebug.keys.length')) !== count; await sleep(30)) assert.ok(Date.now() < until, `${count} shortcuts ${when}`);
       };
-      const shortcuts = (await main.eval('nodDebug.menu()')).map((m) => m.label).find((label) => label.startsWith('Shortcuts'));
+      const settings = (await main.eval('nodDebug.menu()')).find((m) => m.label === 'Settings').submenu;
+      const shortcuts = settings.find((m) => m.label.startsWith('Shortcuts')).label;
       await main.eval(`nodDebug.click(${JSON.stringify(shortcuts)})`);
       const first = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
       await cdp.waitFor(topCard('.btn-note'), 'the card');
@@ -558,18 +559,22 @@ async function main() {
     await step('The tray menu builds, with every setting in it', async () => {
       const menu = await main.eval('nodDebug.menu()');
       const labels = menu.map((m) => m.label);
-      for (const label of ['Stop everything', 'Pause', 'Show a demo', 'Position', 'Appearance', 'Finished card', 'Sound', 'Show settings file', 'Quit Nod']) {
+      for (const label of ['Stop everything', 'Pause cards', 'History & rules…', 'Show a demo', 'Settings', 'Quit Nod']) {
         assert.ok(labels.includes(label), `missing "${label}"`);
       }
       assert.ok(labels.some((l) => /Claude Code/.test(l)) && labels.some((l) => /Codex/.test(l)), 'agent items');
-      const position = menu.find((m) => m.label === 'Position').submenu;
+      const settings = menu.find((m) => m.label === 'Settings').submenu;
+      for (const label of ['Position', 'Appearance', 'Finished card', 'Sound', 'Show settings file']) {
+        assert.ok(settings.some((m) => m.label === label), `missing "${label}" in Settings`);
+      }
+      const position = settings.find((m) => m.label === 'Position').submenu;
       assert.deepEqual(position.filter((p) => p.checked).map((p) => p.label), ['Bottom right']);
-      const finished = menu.find((m) => m.label === 'Finished card').submenu;
+      const finished = settings.find((m) => m.label === 'Finished card').submenu;
       assert.deepEqual(finished.map((f) => f.label), ['Off', 'After 1 min of work', 'After 5 min of work', 'Every time']);
       assert.deepEqual(finished.filter((f) => f.checked).map((f) => f.label), ['After 1 min of work']);
       // macOS labels shortcuts with symbols (⌥⌘Y), Windows and Linux spell them out (Ctrl+Alt+Y).
       const allowLabel = process.platform === 'darwin' ? /⌥⌘Y allow/ : /Alt\+Y allow/;
-      assert.match(labels.find((l) => l.startsWith('Shortcuts')), allowLabel);
+      assert.match(settings.find((m) => m.label.startsWith('Shortcuts')).label, allowLabel);
     });
 
     await step('Changing the position moves the card', async () => {
@@ -589,12 +594,12 @@ async function main() {
       await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
       const pending = request(port, token, { route: '/v1/hooks/codex', body: demos['codex-push'].payload });
       await cdp.waitFor(topCard('.btn-deny'), 'the card');
-      assert.ok(await main.eval("nodDebug.click('Pause')"));
+      assert.ok(await main.eval("nodDebug.click('Pause cards')"));
       assert.equal((await pending).body, '');
       assert.equal((await main.eval('nodDebug.status()')).state, 'paused');
       const whilePaused = await request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
       assert.equal(whilePaused.body, '');
-      await main.eval("nodDebug.click('Pause')");
+      assert.ok(await main.eval("nodDebug.click('Resume cards')"));
       assert.equal((await main.eval('nodDebug.status()')).state, 'normal');
       await cdp.waitFor(`!document.querySelector('.card')`, 'the card to leave');
     });
@@ -759,11 +764,11 @@ async function main() {
       assert.ok(await main.eval("nodDebug.click('After 1 min of work')"));
       await finish();
       await cdp.waitFor(finishedCard(), 'the card');
-      await main.eval("nodDebug.click('Pause')");
+      await main.eval("nodDebug.click('Pause cards')");
       await noCard();
       await finish();
       await none('paused');
-      await main.eval("nodDebug.click('Pause')");
+      await main.eval("nodDebug.click('Resume cards')");
     });
 
     await step("The demo's finished card doesn't open a chat that isn't there", async () => {
