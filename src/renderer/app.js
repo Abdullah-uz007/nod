@@ -384,7 +384,8 @@
     const actions = el('div', 'actions');
     const no = el('div', 'split');
     no.append(button('btn btn-deny', 'Deny', keys.deny, () => act('deny')));
-    actions.append(no, button('btn btn-allow', card.risk.level === 'danger' ? 'Allow anyway' : 'Allow', keys.allow, () => act('allow')));
+    const yes = card.risk.level === 'danger' ? 'Allow anyway' : 'Allow once';
+    actions.append(no, button('btn btn-allow', yes, keys.allow, () => act('allow')));
     root.append(body, actions);
 
     const deny = (text) => {

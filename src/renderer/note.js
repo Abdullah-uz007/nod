@@ -21,7 +21,7 @@ window.NodNote = (() => {
     opener.type = 'button';
     opener.title = 'Deny with a note';
     opener.setAttribute('aria-label', opener.title);
-    opener.append(icon('note', 16));
+    opener.append(icon('note', 16), el('span', null, 'Note'));
     opener.addEventListener('click', open);
 
     const field = el('textarea');

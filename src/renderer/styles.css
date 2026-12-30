@@ -9,23 +9,23 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 
-  --card: #141417;
-  --card-2: #1c1c21;
+  --card: #1b1c24;
+  --card-2: #12131a;
   --line: rgba(255, 255, 255, 0.075);
   --line-strong: rgba(255, 255, 255, 0.14);
   --text: #f4f4f6;
-  --text-2: #a9a9b4;
-  --text-3: #6f6f7c;
+  --text-2: #b9bdcf;
+  --text-3: #989eb5;
   --chip: rgba(255, 255, 255, 0.06);
   --chip-hover: rgba(255, 255, 255, 0.1);
-  --primary: #f4f4f6;
-  --primary-hover: #ffffff;
-  --on-primary: #0c0c0e;
+  --primary: #b9c4ff;
+  --primary-hover: #cdd5ff;
+  --on-primary: #171b38;
   --careful: #f4b544;
   --careful-bg: rgba(244, 181, 68, 0.11);
   --careful-line: rgba(244, 181, 68, 0.22);
   --danger: #ff7366;
-  --danger-strong: #f04b3c;
+  --danger-strong: #b5362c;
   --danger-bg: rgba(255, 115, 102, 0.11);
   --danger-line: rgba(255, 115, 102, 0.24);
   --ok: #4ade80;
@@ -48,22 +48,22 @@
 @media (prefers-color-scheme: light) {
   :root {
     --card: #ffffff;
-    --card-2: #f5f5f7;
+    --card-2: #f4f5fa;
     --line: rgba(16, 16, 24, 0.08);
     --line-strong: rgba(16, 16, 24, 0.15);
     --text: #111116;
     --text-2: #5d5d6b;
-    --text-3: #9b9ba8;
+    --text-3: #676d83;
     --chip: rgba(16, 16, 24, 0.05);
     --chip-hover: rgba(16, 16, 24, 0.085);
-    --primary: #111116;
-    --primary-hover: #26262e;
+    --primary: #414fc0;
+    --primary-hover: #3440aa;
     --on-primary: #ffffff;
     --careful: #a25f00;
     --careful-bg: rgba(245, 158, 11, 0.11);
     --careful-line: rgba(194, 120, 3, 0.22);
     --danger: #cc2a1c;
-    --danger-strong: #d92d20;
+    --danger-strong: #b5362c;
     --danger-bg: rgba(217, 45, 32, 0.075);
     --danger-line: rgba(217, 45, 32, 0.2);
     --ok: #16a34a;
@@ -176,9 +176,7 @@ body {
   z-index: 2;
   width: 380px;
   border-radius: var(--radius);
-  background:
-    radial-gradient(130% 70% at 0% 0%, color-mix(in srgb, var(--agent) 10%, transparent), transparent 62%),
-    var(--card);
+  background: var(--card);
   box-shadow: var(--shadow);
   overflow: hidden;
   isolation: isolate;
@@ -235,7 +233,9 @@ body.from-top .card.entering {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 14px 16px 0;
+  padding: 10px 16px;
+  background: linear-gradient(105deg, color-mix(in srgb, var(--agent) 12%, transparent), transparent);
+  border-bottom: 1px solid var(--line);
   font-size: 12px;
   line-height: 18px;
   color: var(--text-2);
@@ -273,6 +273,8 @@ body.from-top .card.entering {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line-strong);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -292,6 +294,7 @@ body.from-top .card.entering {
 }
 
 .counter {
+  flex: none;
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -304,7 +307,7 @@ body.from-top .card.entering {
 /* ---------- body ---------- */
 
 .body {
-  padding: 12px 16px 0;
+  padding: 14px 16px 0;
 }
 
 .title-row {
@@ -315,14 +318,14 @@ body.from-top .card.entering {
 
 .kind {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   display: grid;
   place-items: center;
-  color: var(--text);
-  background: var(--card-2);
-  box-shadow: inset 0 0 0 1px var(--line);
+  color: color-mix(in srgb, var(--agent) 80%, var(--text));
+  background: color-mix(in srgb, var(--agent) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent) 20%, transparent);
 }
 
 .titles {
@@ -341,14 +344,14 @@ body.from-top .card.entering {
 
 .title {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 650;
   line-height: 20px;
   letter-spacing: -0.012em;
 }
 
 .summary {
-  margin: 1px 0 0;
+  margin: 3px 0 0;
   font-size: 12.5px;
   line-height: 17px;
   color: var(--text-2);
@@ -809,6 +812,17 @@ body.from-top .card.entering {
 
 /* ---------- questions ---------- */
 
+/* Keep the tabs and actions in view. Leave room for the shadow, the stack and the screen edges. */
+.card.asks {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--room, 900px) - 60px);
+}
+
+.asks > :not(.questions) {
+  flex-shrink: 0;
+}
+
 /* If the names don't fit, only the longest ones get cut. */
 .tabs {
   display: grid;
@@ -887,7 +901,7 @@ body.from-top .card.entering {
    its size while you go through them. */
 .questions {
   display: grid;
-  max-height: calc(var(--room, 900px) - 210px);
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1184,19 +1198,32 @@ button {
 }
 
 .card[data-risk='danger'] .btn-allow:hover {
-  background: color-mix(in srgb, var(--danger-strong) 88%, #fff);
+  background: color-mix(in srgb, var(--danger-strong) 90%, #000);
 }
 
 /* Deny, and in front of it the button for a note: on the side away from Allow. */
+.actions:has(.split) {
+  grid-template-columns: calc(50% + 27px) minmax(0, 1fr);
+}
+
+.actions:has(.split) .btn {
+  height: 46px;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 16px;
+}
+
 .split {
   display: grid;
-  grid-template-columns: 38px 1fr;
+  grid-template-columns: 60px minmax(0, 1fr);
   gap: 2px;
 }
 
 .split .btn:first-child {
   border-radius: 11px 4px 4px 11px;
   color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .split .btn:first-child:hover {
@@ -1208,11 +1235,14 @@ button {
 }
 
 .kbd {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 560;
-  letter-spacing: 0.02em;
-  opacity: 0.5;
+  opacity: 0.84;
   font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Arming: Allow wakes up after a short delay so a stray click can't land on it. */
@@ -1251,7 +1281,7 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 16px 14px;
+  padding: 13px 16px 15px;
 }
 
 .link {

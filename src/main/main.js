@@ -522,15 +522,12 @@ function trayMenu() {
     : serverError
       ? serverError
       : config.ui.paused
-        ? 'Paused: agents ask you directly'
+        ? 'Cards paused'
         : waiting
           ? `${waiting} waiting for you`
-          : 'Listening for permission requests';
-  const allowKey = keyLabel(config.ui.allowKey);
-  const denyKey = keyLabel(config.ui.denyKey);
+          : connected ? 'Listening for requests' : 'Connect an agent to get started';
   return [
-    { label: `${brand.name} ${app.getVersion()}`, enabled: false },
-    { label: headline, enabled: false },
+    { label: `${brand.name} · ${headline}`, enabled: false },
     { type: 'separator' },
     {
       label: stopped ? 'Let agents work again' : 'Stop everything',
@@ -538,16 +535,14 @@ function trayMenu() {
       click: () => stopEverything(!stopped),
     },
     { type: 'separator' },
-    {
-      label: 'Pause',
-      type: 'checkbox',
-      checked: config.ui.paused,
-      enabled: !serverError,
-      click: (item) => setPaused(item.checked),
-    },
-    { label: 'Show a demo', enabled: !serverError && !config.ui.paused && !stopped, click: () => showDemo() },
     { label: 'History & rules…', click: () => panel.open() },
     ...(rules.error ? [{ label: "rules.json can't be read: asking about everything", click: () => panel.open() }] : []),
+    {
+      label: config.ui.paused ? 'Resume cards' : 'Pause cards',
+      enabled: !serverError,
+      click: () => setPaused(!config.ui.paused),
+    },
+    { label: 'Show a demo', enabled: !serverError && !config.ui.paused && !stopped, click: () => showDemo() },
     { type: 'separator' },
     agentItem(
       'Claude Code',
@@ -564,6 +559,17 @@ function trayMenu() {
       () => after(agents.disconnectCodex()),
     ),
     { type: 'separator' },
+    { label: 'Settings', submenu: settingsMenu() },
+    ...(brand.repoUrl ? [{ label: 'Source code', click: () => shell.openExternal(brand.repoUrl) }] : []),
+    { type: 'separator' },
+    { label: `Quit ${brand.name}${stopped ? ' (agents stay stopped)' : ''}`, click: () => app.quit() },
+  ];
+}
+
+function settingsMenu() {
+  const allowKey = keyLabel(config.ui.allowKey);
+  const denyKey = keyLabel(config.ui.denyKey);
+  return [
     {
       label: 'Position',
       submenu: POSITIONS.map((p) => ({
@@ -582,7 +588,6 @@ function trayMenu() {
         click: () => setTheme(t),
       })),
     },
-    { label: 'Sound', type: 'checkbox', checked: config.ui.sound, click: (item) => (setUi({ sound: item.checked }), pushState()) },
     {
       label: 'Finished card',
       submenu: [...new Set([...FINISHED_AFTER, config.ui.finishedAfterSec])].map((sec) => ({
@@ -592,6 +597,8 @@ function trayMenu() {
         click: () => setFinishedAfter(sec),
       })),
     },
+    { type: 'separator' },
+    { label: 'Sound', type: 'checkbox', checked: config.ui.sound, click: (item) => (setUi({ sound: item.checked }), pushState()) },
     { label: 'Show what rules decide', type: 'checkbox', checked: config.ui.ruleToasts, click: (item) => setUi({ ruleToasts: item.checked }) },
     {
       label: `Shortcuts (${allowKey} allow, ${denyKey} deny)`,
@@ -611,9 +618,7 @@ function trayMenu() {
       : []),
     { type: 'separator' },
     { label: 'Show settings file', click: () => shell.showItemInFolder(configPath()) },
-    ...(brand.repoUrl ? [{ label: 'Source code', click: () => shell.openExternal(brand.repoUrl) }] : []),
-    { type: 'separator' },
-    { label: `Quit ${brand.name}${stopped ? ' (agents stay stopped)' : ''}`, click: () => app.quit() },
+    { label: `${brand.name} ${app.getVersion()}`, enabled: false },
   ];
 }
 
@@ -836,7 +841,8 @@ if (!app.requestSingleInstanceLock()) {
     controller?.releaseAll();
     Promise.race([server.stop(), new Promise((resolve) => setTimeout(resolve, 1500))]).finally(() => {
       tray?.destroy();
-      app.quit();
+      // Electron can ignore a second quit while it's still handling the cancelled one.
+      setTimeout(() => app.quit(), 0);
     });
   });
   app.whenReady().then(start, (err) => {

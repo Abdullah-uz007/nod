@@ -263,6 +263,8 @@ async function main() {
       const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
       await cdp.waitFor(topCard('.btn-allow'), 'the card');
       assert.equal(await cdp.eval(`${topCard('.title')}.textContent`), 'Run a command');
+      assert.equal(await cdp.eval(`${topCard('.btn-allow span')}.textContent`), 'Allow once');
+      assert.equal(await cdp.eval(`${topCard('.btn-note span')}.textContent`), 'Note');
       assert.equal(await cdp.eval(`${topCard('.code')}.textContent.trim()`), '$ npm install zod @tanstack/react-query');
       // Too early: both the page and the app must ignore it.
       await cdp.eval(`${topCard('.btn-allow')}.click()`);
@@ -397,7 +399,8 @@ async function main() {
       const active = async (count, when) => {
         for (const until = Date.now() + 2000; (await main.eval('nodDebug.keys.length')) !== count; await sleep(30)) assert.ok(Date.now() < until, `${count} shortcuts ${when}`);
       };
-      const shortcuts = (await main.eval('nodDebug.menu()')).map((m) => m.label).find((label) => label.startsWith('Shortcuts'));
+      const settings = (await main.eval('nodDebug.menu()')).find((m) => m.label === 'Settings').submenu;
+      const shortcuts = settings.find((m) => m.label.startsWith('Shortcuts')).label;
       await main.eval(`nodDebug.click(${JSON.stringify(shortcuts)})`);
       const first = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
       await cdp.waitFor(topCard('.btn-note'), 'the card');
@@ -487,6 +490,17 @@ async function main() {
       };
       const pending = ask('claude-questions');
       await onQuestion(layout);
+      // Simulate a short work area. The options should scroll, keeping Send and the handoff visible.
+      const fits = await cdp.eval(`(() => {
+        const card = ${topCard()};
+        card.style.setProperty('--room', '400px');
+        const options = card.querySelector('.questions');
+        const fits = options.scrollHeight > options.clientHeight && card.offsetHeight <= 400 - 32 - 12
+          && card.scrollHeight === card.clientHeight;
+        card.style.removeProperty('--room');
+        return fits;
+      })()`);
+      assert.ok(fits, 'the action row should stay visible on short screens');
       await sleep(400);
       await cdp.click(here('.option:nth-child(2)'));
       await onQuestion(payment);
@@ -558,18 +572,22 @@ async function main() {
     await step('The tray menu builds, with every setting in it', async () => {
       const menu = await main.eval('nodDebug.menu()');
       const labels = menu.map((m) => m.label);
-      for (const label of ['Stop everything', 'Pause', 'Show a demo', 'Position', 'Appearance', 'Finished card', 'Sound', 'Show settings file', 'Quit Nod']) {
+      for (const label of ['Stop everything', 'Pause cards', 'History & rules…', 'Show a demo', 'Settings', 'Quit Nod']) {
         assert.ok(labels.includes(label), `missing "${label}"`);
       }
       assert.ok(labels.some((l) => /Claude Code/.test(l)) && labels.some((l) => /Codex/.test(l)), 'agent items');
-      const position = menu.find((m) => m.label === 'Position').submenu;
+      const settings = menu.find((m) => m.label === 'Settings').submenu;
+      for (const label of ['Position', 'Appearance', 'Finished card', 'Sound', 'Show settings file']) {
+        assert.ok(settings.some((m) => m.label === label), `missing "${label}" in Settings`);
+      }
+      const position = settings.find((m) => m.label === 'Position').submenu;
       assert.deepEqual(position.filter((p) => p.checked).map((p) => p.label), ['Bottom right']);
-      const finished = menu.find((m) => m.label === 'Finished card').submenu;
+      const finished = settings.find((m) => m.label === 'Finished card').submenu;
       assert.deepEqual(finished.map((f) => f.label), ['Off', 'After 1 min of work', 'After 5 min of work', 'Every time']);
       assert.deepEqual(finished.filter((f) => f.checked).map((f) => f.label), ['After 1 min of work']);
       // macOS labels shortcuts with symbols (⌥⌘Y), Windows and Linux spell them out (Ctrl+Alt+Y).
       const allowLabel = process.platform === 'darwin' ? /⌥⌘Y allow/ : /Alt\+Y allow/;
-      assert.match(labels.find((l) => l.startsWith('Shortcuts')), allowLabel);
+      assert.match(settings.find((m) => m.label.startsWith('Shortcuts')).label, allowLabel);
     });
 
     await step('Changing the position moves the card', async () => {
@@ -589,12 +607,12 @@ async function main() {
       await cdp.waitFor(`!document.querySelector('.card')`, 'the previous card to leave');
       const pending = request(port, token, { route: '/v1/hooks/codex', body: demos['codex-push'].payload });
       await cdp.waitFor(topCard('.btn-deny'), 'the card');
-      assert.ok(await main.eval("nodDebug.click('Pause')"));
+      assert.ok(await main.eval("nodDebug.click('Pause cards')"));
       assert.equal((await pending).body, '');
       assert.equal((await main.eval('nodDebug.status()')).state, 'paused');
       const whilePaused = await request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
       assert.equal(whilePaused.body, '');
-      await main.eval("nodDebug.click('Pause')");
+      assert.ok(await main.eval("nodDebug.click('Resume cards')"));
       assert.equal((await main.eval('nodDebug.status()')).state, 'normal');
       await cdp.waitFor(`!document.querySelector('.card')`, 'the card to leave');
     });
@@ -759,11 +777,11 @@ async function main() {
       assert.ok(await main.eval("nodDebug.click('After 1 min of work')"));
       await finish();
       await cdp.waitFor(finishedCard(), 'the card');
-      await main.eval("nodDebug.click('Pause')");
+      await main.eval("nodDebug.click('Pause cards')");
       await noCard();
       await finish();
       await none('paused');
-      await main.eval("nodDebug.click('Pause')");
+      await main.eval("nodDebug.click('Resume cards')");
     });
 
     await step("The demo's finished card doesn't open a chat that isn't there", async () => {
@@ -960,6 +978,16 @@ async function main() {
       assert.equal(res.status, 401);
     });
 
+    await step('Quit Nod exits the app from the tray', async () => {
+      const exited = new Promise((resolve) => app.once('exit', (code) => resolve(code)));
+      // Disconnect the inspector before Electron exits so it never waits for the debugger.
+      await main.eval("setTimeout(() => nodDebug.click('Quit Nod'), 0); true");
+      main.close();
+      const code = await Promise.race([exited, sleep(5000).then(() => 'timeout')]);
+      assert.notEqual(code, 'timeout', 'Quit Nod left the app running');
+      assert.equal(code, 0);
+    });
+
     console.log(`\n${results.length} checks passed.`);
   } catch (err) {
     console.error(`\nFAILED: ${err.message}`);
@@ -969,7 +997,7 @@ async function main() {
     cdp?.close();
     main?.close();
     panel?.close();
-    stopApp(app);
+    if (app.exitCode === null && app.signalCode === null) stopApp(app);
     await sleep(500);
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     fs.rmSync(agentHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
