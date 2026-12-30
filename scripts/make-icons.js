@@ -219,6 +219,10 @@ function trayGlyph(size, color, variant) {
     return c.png();
   }
   c.paint(D, (u, v, unit) => cover(tile(u, v), unit), color);
+  if (variant === 'stopped') {
+    c.erase(D, (u, v, unit) => 1 - cover(roundRect(u, v, 8, 8, 2.6, 2.6, 0.7), unit));
+    return c.png();
+  }
   c.erase(D, (u, v, unit) => 1 - cover(polyline(u, v, TRAY_CHECK, 0.98), unit));
   if (variant === 'alert') {
     c.erase(D, (u, v, unit) => 1 - cover(circle(u, v, 13.1, 2.9, 3.9), unit));
@@ -245,15 +249,16 @@ const SCALES = [
   ['@1.5x', 24],
   ['@2x', 32],
 ];
-for (const variant of ['normal', 'alert', 'paused']) {
+const RED = [240, 75, 60];
+for (const variant of ['normal', 'alert', 'paused', 'stopped']) {
   const suffix = variant === 'normal' ? '' : `-${variant}`;
   for (const [scale, px] of SCALES) {
-    write(`tray/tray-white${suffix}${scale}.png`, trayGlyph(px, [255, 255, 255], variant));
-    write(`tray/tray-black${suffix}${scale}.png`, trayGlyph(px, [28, 28, 32], variant));
+    write(`tray/tray-white${suffix}${scale}.png`, trayGlyph(px, variant === 'stopped' ? RED : [255, 255, 255], variant));
+    write(`tray/tray-black${suffix}${scale}.png`, trayGlyph(px, variant === 'stopped' ? RED : [28, 28, 32], variant));
   }
   // macOS template images: black + alpha, tinted by the system. ("Template" must end the name.)
   if (variant !== 'alert') {
-    const name = variant === 'paused' ? 'trayPausedTemplate' : 'trayTemplate';
+    const name = { normal: 'trayTemplate', paused: 'trayPausedTemplate', stopped: 'trayStoppedTemplate' }[variant];
     write(`tray/${name}.png`, trayGlyph(16, [0, 0, 0], variant));
     write(`tray/${name}@2x.png`, trayGlyph(32, [0, 0, 0], variant));
   }

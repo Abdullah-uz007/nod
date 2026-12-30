@@ -24,6 +24,7 @@ window.NodIcons = (() => {
     back: '<path d="M9.5 14.5 4.5 9.5l5-5"/><path d="M4.5 9.5H15a5 5 0 0 1 5 5v5"/>',
     shield: '<path d="M12 21.5s7.5-3.6 7.5-9.4V5.6L12 3 4.5 5.6v6.5c0 5.8 7.5 9.4 7.5 9.4Z"/><path d="M9 12l2.2 2.2L15.5 10"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/>',
+    stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.4" fill="currentColor"/>',
     link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   };
 

@@ -18,7 +18,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const electron = require('electron');
 const { demoPayloads, demoFinish } = require('../src/core/demo');
-const { DENY_MESSAGE, NOTE_LEAD } = require('../src/core/decisions');
+const { DENY_MESSAGE, NOTE_LEAD, STOP_MESSAGE } = require('../src/core/decisions');
 const { codexShells } = require('../test/helpers');
 
 const ROOT = path.join(__dirname, '..');
@@ -558,7 +558,7 @@ async function main() {
     await step('The tray menu builds, with every setting in it', async () => {
       const menu = await main.eval('nodDebug.menu()');
       const labels = menu.map((m) => m.label);
-      for (const label of ['Pause', 'Show a demo', 'Position', 'Appearance', 'Finished card', 'Sound', 'Show settings file', 'Quit Nod']) {
+      for (const label of ['Stop everything', 'Pause', 'Show a demo', 'Position', 'Appearance', 'Finished card', 'Sound', 'Show settings file', 'Quit Nod']) {
         assert.ok(labels.includes(label), `missing "${label}"`);
       }
       assert.ok(labels.some((l) => /Claude Code/.test(l)) && labels.some((l) => /Codex/.test(l)), 'agent items');
@@ -804,6 +804,66 @@ async function main() {
       assert.deepEqual(other, { code: 0, answer: null }, 'everything else is up to the agent');
     });
 
+    const stopLabel = `document.querySelector('#stopped:not([hidden])')`;
+    const menuLabels = async () => (await main.eval('nodDebug.menu()')).map((m) => m.label);
+
+    await step('Stop everything: waiting cards get a no, a label stays, and nothing runs', async () => {
+      await cdp.waitFor(`!document.querySelector('.toast')`, 'the last note to leave', 15000);
+      const first = request(port, token, { route: '/v1/hooks/claude', body: claudeShell('npm test') });
+      const behind = request(port, token, { route: '/v1/hooks/codex', body: codexShell('npm test') });
+      await cdp.waitFor(topCard('.btn-deny'), 'the card');
+      const cardWidth = await cdp.eval('window.outerWidth');
+      assert.ok(await main.eval("nodDebug.click('Stop everything')"));
+      assert.deepEqual(await decisionOf(first), { behavior: 'deny', message: STOP_MESSAGE, interrupt: true });
+      assert.deepEqual(await decisionOf(behind), { behavior: 'deny', message: STOP_MESSAGE });
+      await cdp.waitFor(`document.querySelector('.outcome-text')?.textContent === 'Stopped'`, 'the Stopped outcome');
+      await cdp.waitFor(stopLabel, 'the label');
+      await noCard();
+      await cdp.waitFor(`window.outerWidth < ${cardWidth}`, 'the window to get as small as the label');
+      assert.equal(await cdp.eval(`document.querySelectorAll('.stopped-gap').length`), 0, 'it reaches both agents');
+      assert.equal((await main.eval('nodDebug.status()')).state, 'stopped');
+      const labels = await menuLabels();
+      assert.ok(labels.includes('Let agents work again') && labels.includes('Quit Nod (agents stay stopped)'), labels.join(', '));
+
+      const [claude, codex] = await Promise.all([
+        startHook(hooks.claudeCheck, beforeAction(claudeShell('ls'), 'bypassPermissions')),
+        startHook(hooks.codexCheck, beforeAction(codexShell('ls'), 'default')),
+      ]);
+      for (const { code, answer } of [claude, codex]) {
+        assert.deepEqual([code, answer.permissionDecision, answer.permissionDecisionReason], [0, 'deny', STOP_MESSAGE]);
+      }
+      await cdp.waitFor(`document.querySelectorAll('.toast.blocked').length === 2`, 'the notes about what was stopped');
+      await cdp.waitFor(`window.outerWidth === ${cardWidth}`, 'room for the notes');
+      assert.ok(await cdp.eval(stopLabel), 'the label is still there');
+    });
+
+    await step('The label lets agents work again, and says that they need a word from you', async () => {
+      await cdp.waitFor(`!document.querySelector('.toast')`, 'the notes to leave', 15000);
+      await cdp.click(`document.querySelector('.btn-resume')`);
+      await cdp.waitFor(`!${stopLabel}`, 'the label to leave');
+      await cdp.waitFor(`document.querySelector('.toast.allowed')?.textContent.includes('Tell each one to go on')`, 'the note');
+      const { answer } = await startHook(hooks.claudeCheck, beforeAction(claudeShell('ls'), 'bypassPermissions'));
+      assert.equal(answer, null, 'agents can work');
+      assert.ok((await menuLabels()).includes('Stop everything'));
+      await cdp.waitFor(`document.body.classList.contains('is-hidden')`, 'the window to hide', 15000);
+    });
+
+    await step('A click right as the label comes up is ignored, and deleting the file works too', async () => {
+      await main.eval("nodDebug.click('Stop everything')");
+      await cdp.waitFor(stopLabel, 'the label');
+      await cdp.eval('window.nod.resume()');
+      await sleep(300);
+      assert.ok(await cdp.eval(stopLabel), 'an early click must be ignored');
+      fs.rmSync(path.join(home, 'stopped'));
+      await cdp.waitFor(`!${stopLabel}`, 'the label to leave');
+      assert.equal((await main.eval('nodDebug.status()')).state, 'normal');
+      fs.writeFileSync(path.join(home, 'stopped'), '');
+      await cdp.waitFor(stopLabel, 'the label to come back');
+      await main.eval("nodDebug.click('Let agents work again')");
+      await cdp.waitFor(`!${stopLabel}`, 'the label to leave');
+      await cdp.waitFor(`!document.querySelector('.toast')`, 'the note to leave', 15000);
+    });
+
     await step('An always-ask rule: Claude Code asks, and its card names the rule', async () => {
       await main.eval("nodDebug.addRule({ action: 'ask', kind: 'shell', pattern: 'git push*', note: 'Check the branch' })");
       const { answer } = await startHook(hooks.claudeCheck, beforeAction(claudeShell('git push origin main'), 'auto'));
@@ -864,7 +924,7 @@ async function main() {
     await step('The history records every answer and who gave it', async () => {
       const entries = await main.eval('nodDebug.history()');
       const seen = new Set(entries.map((e) => `${e.outcome}:${e.by}`));
-      for (const expected of ['allowed:you', 'denied:you', 'always:you', 'answered:you', 'deferred:you', 'elsewhere:agent', 'rule-denied:rule', 'rule-allowed:rule']) {
+      for (const expected of ['allowed:you', 'denied:you', 'always:you', 'answered:you', 'deferred:you', 'elsewhere:agent', 'rule-denied:rule', 'rule-allowed:rule', 'stopped:you', 'denied:stop', 'resumed:you']) {
         assert.ok(seen.has(expected), `missing ${expected}`);
       }
     });

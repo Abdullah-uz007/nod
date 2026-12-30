@@ -14,6 +14,8 @@ const { saveConfig } = require('../src/core/config');
 const { NodServer } = require('../src/core/server');
 const { Controller } = require('../src/core/controller');
 const { RuleStore } = require('../src/core/rules');
+const { isStopped, setStopped } = require('../src/core/stop');
+const { buildStop } = require('../src/core/decisions');
 const { demoPayloads } = require('../src/core/demo');
 
 const TOKEN = 'b'.repeat(64);
@@ -64,11 +66,12 @@ const allow = { action: 'allow', kind: 'shell', pattern: 'npm test*' };
 
 /** A running Nod for a home folder: the real server and controller, and what they reported. */
 async function nod(where) {
-  const server = new NodServer({ port: 0, token: TOKEN });
+  const stopped = () => isStopped(where.dir);
+  const server = new NodServer({ port: 0, token: TOKEN, stopped });
   await server.start();
   saveConfig({ port: server.port, token: TOKEN }, { env: where.env });
   const rules = new RuleStore({ file: path.join(where.dir, 'rules.json') }).load();
-  const controller = new Controller({ server, rules, armMs: { normal: 0, danger: 0 } });
+  const controller = new Controller({ server, rules, armMs: { normal: 0, danger: 0 }, stopped });
   const decided = [];
   const ruled = [];
   controller.on('decided', (d) => decided.push(d));
@@ -220,6 +223,61 @@ test('for Codex, an always-ask rule waits for your answer on the card', async ()
     assert.equal((await no).card.rule.pattern, 'git push*');
     assert.equal(decisionOf(denied), 'deny');
     assert.deepEqual(app.decided.map((d) => [d.outcome, d.by]), [['allowed', 'you'], ['denied', 'you']]);
+  } finally {
+    await app.stop();
+  }
+});
+
+test('while everything is stopped, nothing gets past it, with Nod closed', async () => {
+  const everything = [
+    action('ls'),
+    action('npm test'),
+    action('', { tool_name: 'Read', tool_input: { file_path: 'README.md' } }),
+    action('', { tool_name: 'ExitPlanMode', tool_input: { plan: 'x' } }),
+    action('', { tool_name: 'AskUserQuestion', tool_input: demoPayloads('linux').find((demo) => demo.name === 'claude-question').payload.tool_input }),
+    action('', { tool_name: 'Agent', tool_input: { prompt: 'x' } }),
+    action('', { tool_name: 'mcp__github__create_issue', tool_input: {} }),
+    'not json',
+    '',
+  ];
+  // No rules at all, a rule that allows, and rules nobody can read.
+  const places = [home(null), home([allow]), home(null, { raw: '[' })];
+  for (const { dir } of places) setStopped(dir, true);
+  const runs = everything.flatMap((payload, i) => ['claude', 'codex'].map((agent) => [places[i % 3].script, agent, payload]));
+  await Promise.all(
+    runs.map(async ([script, agent, payload]) => {
+      const { code, answer } = await run(script, [agent, '600'], payload);
+      assert.deepEqual([code, answer], [0, buildStop(agent, 'PreToolUse')], `${agent}: ${JSON.stringify(payload)}`);
+    }),
+  );
+  setStopped(places[1].dir, false);
+  assert.equal((await run(places[1].script, ['claude'], action('ls'))).answer, null, 'and then agents work again');
+});
+
+test('a running Nod notes what a stop blocked, also while paused', async () => {
+  const where = home([always]);
+  const app = await nod(where);
+  try {
+    setStopped(where.dir, true);
+    const stopped = await run(where.script, ['codex', '600'], action('git push'));
+    assert.deepEqual(stopped.answer, buildStop('codex', 'PreToolUse'), 'even an always-ask rule brings up no card');
+    app.server.setPaused(true);
+    await run(where.script, ['claude'], action('ls'));
+    assert.deepEqual(app.decided.map((d) => [d.outcome, d.by, d.card.agent]), [['denied', 'stop', 'codex'], ['denied', 'stop', 'claude']]);
+    assert.deepEqual(app.ruled.map((r) => [r.action, r.card.agent]), [['stop', 'codex']], 'no note while paused');
+  } finally {
+    await app.stop();
+  }
+});
+
+test('stopping everything ends the wait of an action Codex is holding', async () => {
+  const where = home([always]);
+  const app = await nod(where);
+  try {
+    app.controller.on('change', () => app.controller.size && setStopped(where.dir, true));
+    app.controller.on('change', () => app.controller.size && app.controller.stopAll());
+    const held = await run(where.script, ['codex', '600'], action('git push'));
+    assert.deepEqual(held.answer, buildStop('codex', 'PreToolUse'));
   } finally {
     await app.stop();
   }

@@ -12,8 +12,8 @@ const crypto = require('node:crypto');
 const { nodHome } = require('./config');
 const { str, displayPath } = require('./paths');
 
-const OUTCOMES = Object.freeze(['allowed', 'always', 'denied', 'answered', 'deferred', 'elsewhere', 'expired', 'rule-allowed', 'rule-denied']);
-const BY = Object.freeze(['you', 'rule', 'agent', 'timeout', 'pause']);
+const OUTCOMES = Object.freeze(['allowed', 'always', 'denied', 'answered', 'deferred', 'elsewhere', 'expired', 'rule-allowed', 'rule-denied', 'stopped', 'resumed']);
+const BY = Object.freeze(['you', 'rule', 'agent', 'timeout', 'pause', 'stop']);
 const MAX_SUBJECT = 2000;
 const MAX_PATHS = 20;
 
@@ -109,6 +109,28 @@ function makeEntry({ card, outcome, by, rule = null, waitedMs = 0, answers = nul
   };
 }
 
+/** You stopped everything, or let agents work again. */
+function switchEntry({ stopped, now }) {
+  return {
+    id: crypto.randomBytes(6).toString('hex'),
+    t: now,
+    agent: null,
+    agentName: 'Nod',
+    project: null,
+    cwd: null,
+    kind: 'switch',
+    title: 'Stop everything',
+    subject: stopped ? 'You stopped all agents' : 'You let agents work again',
+    target: {},
+    risk: 'none',
+    reasons: [],
+    outcome: stopped ? 'stopped' : 'resumed',
+    by: 'you',
+    rule: null,
+    waitedMs: 0,
+  };
+}
+
 // ---------- the chain ----------
 
 const GENESIS = '0'.repeat(64);
@@ -190,11 +212,21 @@ class History {
     this.enabled = Boolean(enabled);
   }
 
+  /** Records a request and its answer. */
+  record({ card, ...answer }) {
+    return card ? this.add(() => makeEntry({ card, ...answer, now: this.now() })) : null;
+  }
+
+  /** Records that you stopped everything, or let agents work again. */
+  recordSwitch(stopped) {
+    return this.add(() => switchEntry({ stopped, now: this.now() }));
+  }
+
   /** Adds an entry, unless history is turned off. Never throws: history must not break answers. */
-  record({ card, outcome, by, rule = null, waitedMs = 0, answers = null, note = '' }) {
-    if (!this.enabled || !card) return null;
+  add(make) {
+    if (!this.enabled) return null;
     try {
-      const entry = makeEntry({ card, outcome, by, rule, waitedMs, answers, note, now: this.now() });
+      const entry = make();
       if (this.lastHash === undefined) {
         const existing = this.readAll();
         this.lastHash = existing.length ? existing[existing.length - 1].hash || GENESIS : GENESIS;

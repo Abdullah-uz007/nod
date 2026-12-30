@@ -35,8 +35,9 @@ class NodServer extends EventEmitter {
    * @param {string} [opts.version]
    * @param {number} [opts.maxHoldMs]  Answer with "no decision" after this long, as a backstop.
    * @param {number} [opts.requestTimeoutMs]  Time allowed to receive a request body.
+   * @param {() => boolean} [opts.stopped]  Whether you've stopped everything (see stop.js).
    */
-  constructor({ port, token, version = '0.0.0', maxHoldMs = 630000, requestTimeoutMs = 30000 }) {
+  constructor({ port, token, version = '0.0.0', maxHoldMs = 630000, requestTimeoutMs = 30000, stopped = () => false }) {
     super();
     if (!token) throw new Error('A token is required');
     this.port = port;
@@ -44,6 +45,7 @@ class NodServer extends EventEmitter {
     this.version = version;
     this.maxHoldMs = maxHoldMs;
     this.requestTimeoutMs = requestTimeoutMs;
+    this.stopped = stopped;
     this.paused = false;
     this.pending = new Map();
     this.server = null;
@@ -187,8 +189,8 @@ class NodServer extends EventEmitter {
   }
 
   _hold(agent, payload, res, waitMs) {
-    // Pausing hides the cards. Your rules still hold, so what the rule check reports gets through.
-    if (this.paused && payload.hook_event_name !== 'PreToolUse') {
+    // Pausing hides the cards. Your rules and your stop still hold, so what they answer gets through.
+    if (this.paused && payload.hook_event_name !== 'PreToolUse' && !this.stopped()) {
       res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': 0 });
       return res.end();
     }

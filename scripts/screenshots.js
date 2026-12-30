@@ -62,6 +62,13 @@ const SCENES = [
       app: 'Codex',
     },
   },
+  {
+    file: 'stopped-dark.png',
+    theme: 'dark',
+    demos: [],
+    stopped: { gaps: [] },
+    toast: { action: 'stop', agent: 'claude', agentName: 'Claude Code', project: 'acme-web', title: 'Run a command', subject: 'npm run db:migrate' },
+  },
   { file: 'outcome-allowed-dark.png', theme: 'dark', demos: ['claude-bash'], outcome: 'allowed' },
   { file: 'outcome-denied-light.png', theme: 'light', demos: ['codex-push'], outcome: 'denied' },
   { file: 'outcome-note-dark.png', theme: 'dark', demos: ['claude-bash'], note: 'Use pnpm, not npm', outcome: 'denied' },
@@ -145,7 +152,7 @@ async function shoot(scene) {
         ipcMain.removeListener('nod:size', onSize);
         await dbg.sendCommand('Emulation.setDeviceMetricsOverride', {
           width: WIDTH,
-          height: Math.ceil(height),
+          height,
           deviceScaleFactor: SCALE,
           mobile: false,
         });
@@ -169,14 +176,16 @@ async function shoot(scene) {
           position: 'bottom-right',
           shortcuts: { allow: 'Ctrl+Alt+Y', deny: 'Ctrl+Alt+N' },
         },
+        stopped: scene.stopped,
       });
+      if (scene.toast) event.sender.send('nod:toast', scene.toast);
     }
 
     // Wait until the reported height stops changing, then prepare the card and capture it at 2x.
-    function onSize(event, h) {
-      if (event.sender !== win.webContents || !h) return;
-      height = h;
-      win.setContentSize(WIDTH, Math.ceil(h));
+    function onSize(event, size) {
+      if (event.sender !== win.webContents || !size.height) return;
+      height = size.height;
+      win.setContentSize(WIDTH, height);
       clearTimeout(settle);
       if (!ready) settle = setTimeout(capture, SETTLE_MS);
     }

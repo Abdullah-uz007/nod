@@ -22,7 +22,7 @@ const {
 } = require('electron');
 
 const brand = require('../core/brand');
-const { loadConfig, saveConfig, configPath, POSITIONS, THEMES } = require('../core/config');
+const { loadConfig, saveConfig, configPath, nodHome, POSITIONS, THEMES } = require('../core/config');
 const { NodServer } = require('../core/server');
 const { Controller, ARM_MS } = require('../core/controller');
 const { followAnswer } = require('../core/transcript');
@@ -33,6 +33,7 @@ const { keyLabel } = require('../core/keys');
 const { demoPayloads, demoFinish, isDemo } = require('../core/demo');
 const { RuleStore, rulesPath } = require('../core/rules');
 const { History, historyPath } = require('../core/history');
+const { isStopped, setStopped, watchStop, stopGaps } = require('../core/stop');
 const { NodTray } = require('./tray');
 const { Panel } = require('./panel');
 const agents = require('./agents');
@@ -75,11 +76,14 @@ let win = null;
 let windowReady = false;
 let visible = false;
 let lastHeight = 0;
+let lastWidth = WINDOW_WIDTH;
 let displayId = null;
 let serverError = null;
 let shortcuts = { allow: false, deny: false };
 let writingOn = null; // the card you're writing on
 let presence = null;
+let stoppedSince = null; // when Nod saw that you've stopped everything
+let unwatchStop = null;
 let opening = false;
 let stopping = false;
 
@@ -143,7 +147,7 @@ function displayById(id) {
 
 function placeWindow(display = displayById(displayId)) {
   if (!win || !lastHeight) return;
-  const bounds = cardBounds({ position: config.ui.position, workArea: display.workArea, height: lastHeight });
+  const bounds = cardBounds({ position: config.ui.position, workArea: display.workArea, height: lastHeight, width: lastWidth });
   win.setBounds(bounds, false);
   log('bounds', JSON.stringify(bounds), 'scale', display.scaleFactor);
 }
@@ -185,15 +189,16 @@ function hideWindow() {
   send('nod:visible', false);
 }
 
-/** The page reports the height it needs; 0 means it has nothing to show. */
-function onSize(height) {
-  if (height <= 0) {
+/** The page reports the room it needs. A height of 0 means it has nothing to show. */
+function onSize({ width, height }) {
+  if (!(height > 0)) {
     lastHeight = 0;
     hideWindow();
     return;
   }
   lastHeight = height;
-  // The page only reports a height while it shows something: a card or a rule's note.
+  lastWidth = width > 0 ? Math.min(width, WINDOW_WIDTH) : WINDOW_WIDTH;
+  // The page only reports a height while it shows something: a card, a note or the label.
   if (visible) placeWindow();
   else showWindow();
 }
@@ -208,7 +213,7 @@ function summaryOf(card) {
   return card.via ? `${card.via}: ${card.title}` : card.title;
 }
 
-/** Shows briefly that a rule answered, so nothing happens out of sight. */
+/** Shows briefly that a rule or your stop answered, so nothing happens out of sight. */
 function showRuleNote({ card, action, rule }) {
   if (!config.ui.ruleToasts) return;
   send('nod:toast', {
@@ -219,9 +224,37 @@ function showRuleNote({ card, action, rule }) {
     title: card.title,
     subject: summaryOf(card),
     action,
-    pattern: rule.pattern,
-    note: rule.note || '',
+    pattern: rule?.pattern,
+    note: rule?.note,
   });
+}
+
+// ---------- stop everything ----------
+
+/** The switch is a file (see stop.js). This brings the app in line with it, however it changed. */
+function followStop() {
+  const stopped = isStopped(nodHome());
+  if (stopped === Boolean(stoppedSince)) return;
+  stoppedSince = stopped ? Date.now() : null;
+  if (stopped) controller.stopAll();
+  tray.refresh();
+  pushState();
+}
+
+function stopEverything(stop) {
+  if (stop !== isStopped(nodHome())) {
+    try {
+      setStopped(nodHome(), stop);
+    } catch (err) {
+      agents.bringForward();
+      dialog.showErrorBox(stop ? "Your agents aren't stopped" : 'Your agents are still stopped', err.message);
+      return;
+    }
+    history.recordSwitch(stop);
+    panel.refresh();
+    if (!stop) send('nod:toast', { action: 'resume', note: "Tell each one to go on. They don't start again by themselves." });
+  }
+  followStop();
 }
 
 function setHistoryEnabled(on) {
@@ -247,7 +280,11 @@ function rendererSettings() {
 
 /** Requests come first: an agent waits for those. */
 function pushState() {
-  send('nod:state', { cards: [...controller.cards(), ...finished.cards()], settings: rendererSettings() });
+  send('nod:state', {
+    cards: [...controller.cards(), ...finished.cards()],
+    settings: rendererSettings(),
+    stopped: stoppedSince ? { gaps: stopGaps(agents.coverage(config)) } : null,
+  });
 }
 
 /** Messages count only if they come from our own page in our own window. */
@@ -263,8 +300,14 @@ function wireIpc() {
     send('nod:visible', visible);
     pushState();
   });
-  ipcMain.on('nod:size', (event, height) => {
-    if (fromCard(event)) onSize(Number(height) || 0);
+  ipcMain.on('nod:size', (event, size) => {
+    if (fromCard(event)) onSize({ width: Number(size?.width), height: Number(size?.height) });
+  });
+  ipcMain.on('nod:resume', (event) => {
+    // The label can come up right under your mouse. A click that early wasn't meant for it.
+    if (!fromCard(event) || !stoppedSince || Date.now() - stoppedSince < ARM_MS.normal) return;
+    stopEverything(false);
+    returnKeyboard();
   });
   ipcMain.on('nod:shown', (event, id) => {
     if (!fromCard(event)) return;
@@ -445,6 +488,7 @@ function showDemo(names = DEMO_SEQUENCE) {
 
 function trayStatus() {
   const count = controller ? controller.size : 0;
+  if (stoppedSince) return { state: 'stopped', tooltip: `${brand.name}: all agents are stopped`, count: 0 };
   if (serverError) return { state: 'paused', tooltip: `${brand.name}: ${serverError}`, count: 0 };
   if (config.ui.paused) return { state: 'paused', tooltip: `${brand.name} is paused`, count: 0 };
   if (count) return { state: 'alert', tooltip: `${brand.name}: ${count} waiting`, count };
@@ -460,24 +504,39 @@ function agentItem(label, state, installed, connect, disconnect) {
 }
 
 function after(promise) {
-  promise.then(() => tray.refresh()).catch((err) => log(err));
+  promise
+    .then(() => {
+      tray.refresh();
+      pushState();
+    })
+    .catch((err) => log(err));
 }
 
 function trayMenu() {
   const status = agents.status(config);
   const waiting = controller.size;
-  const headline = serverError
-    ? serverError
-    : config.ui.paused
-      ? 'Paused: agents ask you directly'
-      : waiting
-        ? `${waiting} waiting for you`
-        : 'Listening for permission requests';
+  const stopped = Boolean(stoppedSince);
+  const connected = status.claude !== 'off' || status.codex !== 'off';
+  const headline = stopped
+    ? 'All agents are stopped'
+    : serverError
+      ? serverError
+      : config.ui.paused
+        ? 'Paused: agents ask you directly'
+        : waiting
+          ? `${waiting} waiting for you`
+          : 'Listening for permission requests';
   const allowKey = keyLabel(config.ui.allowKey);
   const denyKey = keyLabel(config.ui.denyKey);
   return [
     { label: `${brand.name} ${app.getVersion()}`, enabled: false },
     { label: headline, enabled: false },
+    { type: 'separator' },
+    {
+      label: stopped ? 'Let agents work again' : 'Stop everything',
+      enabled: stopped || connected,
+      click: () => stopEverything(!stopped),
+    },
     { type: 'separator' },
     {
       label: 'Pause',
@@ -486,7 +545,7 @@ function trayMenu() {
       enabled: !serverError,
       click: (item) => setPaused(item.checked),
     },
-    { label: 'Show a demo', enabled: !serverError && !config.ui.paused, click: () => showDemo() },
+    { label: 'Show a demo', enabled: !serverError && !config.ui.paused && !stopped, click: () => showDemo() },
     { label: 'History & rules…', click: () => panel.open() },
     ...(rules.error ? [{ label: "rules.json can't be read: asking about everything", click: () => panel.open() }] : []),
     { type: 'separator' },
@@ -554,7 +613,7 @@ function trayMenu() {
     { label: 'Show settings file', click: () => shell.showItemInFolder(configPath()) },
     ...(brand.repoUrl ? [{ label: 'Source code', click: () => shell.openExternal(brand.repoUrl) }] : []),
     { type: 'separator' },
-    { label: `Quit ${brand.name}`, click: () => app.quit() },
+    { label: `Quit ${brand.name}${stopped ? ' (agents stay stopped)' : ''}`, click: () => app.quit() },
   ];
 }
 
@@ -645,11 +704,13 @@ async function start() {
   }
   nativeTheme.themeSource = config.ui.theme;
 
+  const stopped = () => isStopped(nodHome());
   server = new NodServer({
     port: config.port,
     token: config.token,
     version: app.getVersion(),
     maxHoldMs: (config.hookTimeoutSec + 30) * 1000,
+    stopped,
   });
   server.setPaused(config.ui.paused);
   server.on('error', (err) => log('server error', err));
@@ -657,6 +718,8 @@ async function start() {
     log('request', agent, payload?.hook_event_name, payload?.tool_name);
     // Full payloads include commands and paths, so they're logged only when asked for.
     if (process.env.NOD_DEBUG_PAYLOADS) log('payload', JSON.stringify(payload));
+    // The label says which agents a stop may not reach. It just reached this one.
+    if (stoppedSince) pushState();
   });
   server.on('cancel', ({ reason }) => log('cancel', reason));
   server.on('finish', ({ agent, payload }) => log('finish', agent, payload.hook_event_name));
@@ -670,7 +733,7 @@ async function start() {
     tray?.refresh();
   });
 
-  controller = new Controller({ server, timeoutMs: config.hookTimeoutSec * 1000, rules, follow: followAnswer });
+  controller = new Controller({ server, timeoutMs: config.hookTimeoutSec * 1000, rules, follow: followAnswer, stopped });
   controller.on('outcome', (outcome) => send('nod:outcome', outcome));
   controller.on('ruled', showRuleNote);
   controller.on('decided', (decision) => {
@@ -691,6 +754,8 @@ async function start() {
   wireIpc();
   createWindow();
   tray = new NodTray({ menu: trayMenu, status: trayStatus });
+  followStop();
+  unwatchStop = watchStop(nodHome(), followStop);
 
   try {
     await server.start();
@@ -762,6 +827,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', (event) => {
     globalShortcut.unregisterAll();
     rules?.close();
+    unwatchStop?.();
     finished?.dispose();
     if (stopping || !server) return;
     // Hand every waiting request back to its agent before the server closes.

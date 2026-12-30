@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { Controller } = require('../src/core/controller');
-const { DENY_MESSAGE, NOTE_LEAD, MAX_NOTE } = require('../src/core/decisions');
+const { buildStop, DENY_MESSAGE, NOTE_LEAD, MAX_NOTE } = require('../src/core/decisions');
 const { demoPayloads } = require('../src/core/demo');
 
 const demos = Object.fromEntries(demoPayloads('linux').map((d) => [d.name, d]));
@@ -261,6 +261,39 @@ test('pausing hands every waiting request back', () => {
   assert.deepEqual(events, [{ id: 'a', outcome: 'deferred' }]);
 });
 
+test('stopping everything says no to every waiting request, and to all that follow', () => {
+  const server = new FakeServer();
+  let stopped = false;
+  const rules = { evaluate: () => ({ action: 'allow', rule: { pattern: '*' } }) };
+  const controller = new Controller({ server, stopped: () => stopped, rules: { evaluate: () => ({ action: 'ask', rule: null }) } });
+  const seen = [];
+  controller.on('outcome', ({ outcome }) => seen.push(outcome));
+  controller.on('decided', ({ outcome, by }) => seen.push(`${outcome} by ${by}`));
+  controller.on('ruled', ({ action, card }) => seen.push(`${action} ${card.id}`));
+  const ask = (id, agent, payload) => server.emit('request', { id, agent, payload, receivedAt: 1 });
+  ask('a', 'claude', demos['claude-bash'].payload);
+  ask('b', 'codex', demos['codex-push'].payload);
+  ask('c', 'claude', demos['claude-question'].payload);
+  stopped = true;
+  assert.equal(controller.stopAll(), 3);
+  assert.equal(controller.size, 0);
+  assert.deepEqual(['a', 'b', 'c'].map((id) => server.sent.get(id)), ['claude', 'codex', 'claude'].map((agent) => buildStop(agent, 'PermissionRequest')));
+  assert.deepEqual(seen.splice(0), ['denied by stop', 'stopped', 'denied by stop', 'denied by stop']);
+
+  // Now even a rule that allows something, and what never gets a card, are refused.
+  controller.rules = rules;
+  ask('d', 'codex', demos['codex-push'].payload);
+  ask('e', 'claude', { hook_event_name: 'PermissionRequest', tool_name: 'ExitPlanMode', tool_input: {} });
+  assert.deepEqual([server.sent.get('d'), server.sent.get('e')], [buildStop('codex', 'PermissionRequest'), buildStop('claude', 'PermissionRequest')]);
+  assert.deepEqual(seen, ['denied by stop', 'stop d']);
+  assert.equal(controller.size, 0);
+
+  stopped = false;
+  controller.rules = null;
+  ask('f', 'claude', demos['claude-bash'].payload);
+  assert.equal(controller.size, 1);
+});
+
 // ---------- rules and history ----------
 
 const { evaluate, suggestRule, validateRule } = require('../src/core/rules');
@@ -448,6 +481,15 @@ test("Codex's own question right after your yes gets the same yes, once", () => 
   tick(121000);
   ask('f', 'git push', outside);
   assert.equal(controller.top().id, 'f', 'two minutes later');
+});
+
+test('a yes from before you stopped everything is worth nothing after it', () => {
+  const { controller, check, ask, answer } = setupChecks([PUSH]);
+  check('a', 'git push');
+  answer('a', 'allow');
+  controller.stopAll();
+  ask('b', 'git push');
+  assert.equal(controller.top().id, 'b', 'Nod asks again');
 });
 
 test('a held action has no prompt to fall back on: pausing or no answer in time means no', () => {

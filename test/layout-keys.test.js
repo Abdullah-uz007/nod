@@ -23,6 +23,13 @@ test('cards sit in the chosen corner of the work area', () => {
   });
 });
 
+test('without a card, the window can be narrower and stays in its corner', () => {
+  const small = { workArea, height: 76, width: 347 };
+  assert.equal(cardBounds({ ...small, position: 'bottom-right' }).x, 1536 - 347 - EDGE_GAP);
+  assert.equal(cardBounds({ ...small, position: 'top-center' }).x, Math.round((1536 - 347) / 2));
+  assert.equal(cardBounds({ ...small, position: 'top-center' }).width, 347);
+});
+
 test('second monitors and offsets are respected, and tall cards are capped', () => {
   const second = { x: 1920, y: -200, width: 1280, height: 600 };
   const b = cardBounds({ position: 'top-right', workArea: second, height: 900 });
