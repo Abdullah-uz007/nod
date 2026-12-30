@@ -2,12 +2,13 @@
 
 // Checks your never-allow and always-ask rules before an agent does anything, in every mode,
 // including the ones where the agent never asks (Claude Code's auto mode, Codex's full access).
+// While you've stopped everything (see stop.js), it blocks every action.
 //
 //   node nod-rules.js claude         reads the PreToolUse payload on stdin and prints an answer,
 //   node nod-rules.js codex 600      but only when a rule applies (600: the hook's time limit).
 //
-// Agents run a one-file copy of this from Nod's own folder (see bundle.js), so your rules also
-// hold while Nod is paused or closed. It never says "allow": without a rule, the agent's own
+// Agents run a one-file copy of this from Nod's own folder (see bundle.js), so all of this also
+// holds while Nod is paused or closed. It never says "allow": without a rule, the agent's own
 // settings decide.
 
 const fs = require('node:fs');
@@ -15,8 +16,9 @@ const http = require('node:http');
 const path = require('node:path');
 const { loadConfig, checkedPath } = require('./config');
 const { normalize, AGENT_NAMES } = require('./normalize');
-const { buildCheck } = require('./decisions');
+const { buildCheck, buildStop } = require('./decisions');
 const { RuleStore, isBroad, denyMessage, askMessage, unansweredMessage } = require('./rules');
+const { isStopped } = require('./stop');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -119,6 +121,12 @@ async function main({ home, args = process.argv.slice(2) }) {
   if (!AGENT_NAMES[agent]) return;
   const text = await readStdin();
   leaveMark(home, agent);
+  // This comes before anything that can go wrong or make an exception.
+  if (isStopped(home)) {
+    await print(buildStop(agent, 'PreToolUse'));
+    await askNod({ home, agent, text, waitSec: 1 });
+    return;
+  }
   const store = await readRules(home);
   if (!store.error && !store.rules.some(isBroad)) return;
 

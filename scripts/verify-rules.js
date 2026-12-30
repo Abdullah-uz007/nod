@@ -3,13 +3,14 @@
 
 // Live check: do your rules hold in the real Claude Code and Codex, in every mode? When Claude
 // asks you to choose something, does your answer on the card reach it? Does the agent hear every
-// word of the note you send with a no? And when it has finished, does the card say the right things?
+// word of the note you send with a no? When it has finished, does the card say the right things? And
+// when you've stopped everything, does nothing run anymore?
 //
 //   node scripts/verify-rules.js                          every agent on your PATH
 //   node scripts/verify-rules.js codex                    only one of them
 //   node scripts/verify-rules.js codex --program <path>   a program that isn't on your PATH
 //   node scripts/verify-rules.js claude --only question   only the tests with that word in their name
-//                                                         (other good ones: note, finished)
+//                                                         (other good ones: note, finished, stopped)
 //
 // It uses no account and sends nothing anywhere. Each agent runs with a throwaway settings
 // folder and a made-up key, and talks to a stand-in model in this file. The stand-in asks for
@@ -32,6 +33,7 @@ const { followAnswer } = require('../src/core/transcript');
 const { Finished } = require('../src/core/finished');
 const { newToken, saveConfig } = require('../src/core/config');
 const { onPath, installedCheckPath } = require('../src/core/setup');
+const { isStopped, setStopped } = require('../src/core/stop');
 
 const SETUP = path.join(__dirname, 'setup.js');
 const AT_ONCE = 4;
@@ -120,6 +122,19 @@ const noWithNote = (agent) => {
  */
 const finished = (app, files) => ({ ran: true, cards: 0, finished: { words: 'DONE', files, app } });
 const finishedEdit = { name: 'finished: the card names the file', yours: true, action: ENV_EDIT };
+
+/**
+ * You've stopped everything, before the action or while its card is up. Claude Code's turn ends
+ * there: the model isn't asked again. Codex tells its model, which should wait for you.
+ */
+const ENDS = { ran: false, cards: 0, ended: true };
+const TOLD = { ran: false, cards: 0, told: /stopped all agents with Nod.*wait until the user/ };
+const whileStopped = [
+  { name: 'stopped: a command', action: FOLDER },
+  { name: 'stopped: its edit tool', action: ENV_EDIT },
+  { name: 'stopped: a tool of an MCP server', action: MCP_TOOL },
+  { name: 'stopped, with Nod closed', action: FOLDER, closed: true },
+].map((test) => ({ ...test, stopped: true }));
 
 // ---------- small helpers ----------
 
@@ -276,14 +291,16 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 // ---------- Nod, without its window ----------
 
 /** The real server, queue and rules. Every card gets the test's answer, unless you answer elsewhere. */
-async function startNod(home, { rule, answer, picks, note, waitMs = 0, there, closed }) {
+async function startNod(home, { rule, answer, picks, note, waitMs = 0, there, closed, stopped, stopNow }) {
   const token = newToken();
-  const server = new NodServer({ port: 0, token });
+  const isOff = () => isStopped(home);
+  const server = new NodServer({ port: 0, token, stopped: isOff });
   const port = await server.start();
   saveConfig({ port, token }, { env: { NOD_HOME: home } });
   const rules = new RuleStore({ file: path.join(home, 'rules.json') });
   if (rule) rules.add(rule);
-  const controller = new Controller({ server, rules, armMs: { normal: 0, danger: 0 }, follow: followAnswer });
+  const controller = new Controller({ server, rules, armMs: { normal: 0, danger: 0 }, follow: followAnswer, stopped: isOff });
+  if (stopped) setStopped(home, true);
   const cards = new Set();
   const finished = new Finished({ server, after: () => 0 });
   const nod = { cards, finished: new Map(), elsewhere: 0, stop: () => Promise.all([server.stop(), finished.dispose()]) };
@@ -296,7 +313,10 @@ async function startNod(home, { rule, answer, picks, note, waitMs = 0, there, cl
     if (there) return;
     setTimeout(() => {
       controller.markShown(top.id);
-      controller.decide(top.id, answer || 'deny', picks || note);
+      if (stopNow) {
+        setStopped(home, true);
+        controller.stopAll();
+      } else controller.decide(top.id, answer || 'deny', picks || note);
     }, waitMs);
   });
   if (closed) await server.stop();
@@ -461,13 +481,16 @@ async function run(agent, program, test, root) {
   api.close();
   api.closeAllConnections();
   fs.writeFileSync(path.join(dir, 'output.log'), output.join('\n'));
-  return { dir, exit, ran: fs.existsSync(proof), cards: nod.cards.size, finished: [...nod.finished.values()], told: heard.join('\n'), ...seen };
+  const blocked = output.some((line) => line.includes('stopped all agents with Nod'));
+  return { dir, exit, blocked, ran: fs.existsSync(proof), cards: nod.cards.size, finished: [...nod.finished.values()], told: heard.join('\n'), ...seen };
 }
 
 /** What went differently than expected, in words. */
 function problems({ note, expect }, got) {
   const list = [];
-  if (!got.told) list.push('the action never got to the point of an answer');
+  if (expect.ended && got.told) list.push(`its turn went on: ${got.told.slice(0, 300)}`);
+  if (!expect.ended && !got.told) list.push('the action never got to the point of an answer');
+  if (expect.ended && !got.cards && !got.blocked) list.push("the action never got to Nod's check");
   if (got.ran !== expect.ran) list.push(expect.ran ? "the action didn't run" : 'THE ACTION RAN');
   if (got.cards !== expect.cards) list.push(`${got.cards} cards instead of ${expect.cards}`);
   if (expect.told && !expect.told.test(got.told)) list.push(`the agent was told: ${got.told.slice(0, 300)}`);
@@ -507,6 +530,16 @@ function claudeTests() {
     { ...finishedEdit, mode: last, expect: finished('Claude', ['.env']) },
     { ...finishedEdit, name: 'finished: the card names the file a subagent wrote', subagent: true, mode: last, expect: finished('Claude', ['.env']) },
     { name: 'finished: a job in the background, and one card at the end', yours: true, action: LATER, mode: last, expect: finished('Claude', []) },
+    ...['default', 'acceptEdits', 'auto', 'plan'].map((mode) => ({ ...whileStopped[0], mode, expect: ENDS })),
+    ...whileStopped.map((test) => ({ ...test, mode: last, expect: ENDS })),
+    { name: 'stopped: a question', action: QUESTIONS, stopped: true, mode: 'default', expect: ENDS },
+    { name: 'stopped: a helper', action: FOLDER, stopped: true, subagent: true, mode: last, expect: ENDS },
+    { name: 'stopped, claude -p', action: FOLDER, stopped: true, alone: true, mode: last, expect: ENDS },
+    { name: 'stopped, as in the app: no finished card', action: FOLDER, stopped: true, yours: true, mode: last, expect: ENDS },
+    { name: 'stopped while a card is up', action: FOLDER, stopNow: true, mode: 'default', expect: { ...ENDS, cards: 1, withdrawn: 1 } },
+    { name: 'stopped while a card of an always-ask rule is up', rule: ask, action: FOLDER, stopNow: true, mode: last, expect: { ...ENDS, cards: 1, withdrawn: 1 } },
+    { name: 'stopped while a question is up', action: QUESTIONS, stopNow: true, mode: 'auto', expect: { ...ENDS, cards: 1, withdrawn: 1 } },
+    { name: 'stopped while the card of a helper is up', action: FOLDER, stopNow: true, subagent: true, mode: 'default', expect: NO },
     { name: 'claude -p, never allow', rule: never, action: FOLDER, alone: true, mode: last, expect: BLOCKED },
     { name: 'claude -p, always ask means no', rule: ask, action: FOLDER, alone: true, mode: last, answer: 'allow', expect: { ran: false, cards: 0 } },
   );
@@ -531,12 +564,18 @@ function codexTests(program, root) {
     ...[...inEveryMode, ...withoutAsking].map((test) => ({ ...test, mode: 'full access', model })),
     { ...noWithNote('codex'), name: 'always ask, no with a note', rule: ask, mode: 'full access', model },
     { ...noWithNote('codex'), name: 'no, with a note', escalate: true, mode: 'approve for me', model },
+    ...whileStopped.map((test) => ({ ...test, mode: 'full access', model, expect: TOLD })),
+    { name: 'stopped while a card is up', action: FOLDER, stopNow: true, escalate: true, mode: 'approve for me', model, expect: { ...TOLD, cards: 1 } },
+    { name: 'stopped while a card of an always-ask rule is up', rule: ask, action: FOLDER, stopNow: true, mode: 'full access', model, expect: { ...TOLD, cards: 1 } },
   ]);
   const closed = { ran: false, cards: 0, told: /nobody answered/ };
   const more = [
     { name: 'never allow', rule: never, action: FOLDER, mode: 'bypass everything', expect: BLOCKED },
     { name: 'never allow', rule: never, action: FOLDER, mode: 'approve for me', escalate: true, expect: BLOCKED },
     { name: 'always ask: you answer only once', rule: ask, action: FOLDER, mode: 'approve for me', escalate: true, answer: 'allow', expect: YES },
+    { ...whileStopped[0], mode: 'bypass everything', expect: TOLD },
+    { ...whileStopped[0], mode: 'approve for me', expect: TOLD },
+    { name: 'stopped while the card of a helper is up', rule: ask, action: FOLDER, stopNow: true, subagent: true, mode: 'full access', expect: { ...TOLD, cards: 1 } },
     { name: 'never allow, in a subagent', rule: never, action: FOLDER, subagent: true, mode: 'full access', expect: BLOCKED },
     { name: 'always ask, in a subagent', rule: ask, action: FOLDER, subagent: true, mode: 'full access', answer: 'allow', expect: YES },
     { name: 'always ask, yes after 40 seconds', rule: ask, action: FOLDER, mode: 'full access', answer: 'allow', waitMs: 40000, expect: YES },

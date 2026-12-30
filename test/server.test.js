@@ -121,6 +121,21 @@ test('answers at once with no decision while paused', async () => {
   assert.equal(fired, false);
 });
 
+test('a stop holds while paused', async (t) => {
+  server.setPaused(true);
+  server.stopped = () => true;
+  t.after(() => {
+    server.setPaused(false);
+    server.stopped = () => false;
+  });
+  const seen = once(server, 'request');
+  const { done } = send(port, { body: { tool_name: 'Bash', hook_event_name: 'PermissionRequest' }, headers: auth });
+  const { id, paused } = await seen;
+  assert.equal(paused, true);
+  server.respond(id, { no: true });
+  assert.equal((await done).text, '{"no":true}');
+});
+
 test('what the rule check reports gets through while paused', async () => {
   server.setPaused(true);
   const seen = once(server, 'request');

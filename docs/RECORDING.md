@@ -29,6 +29,8 @@ npm run demo -- claude-edit codex-push --gap 3000   # pick samples, 3 s apart
 
 **For a finished card,** choose **Every time** under **Finished card** in the tray menu, so you don't have to wait a minute. Then give the agent something small to do. The card stays for 30 seconds, and longer while the pointer is on it.
 
+**For Stop everything,** give an agent something with several steps, let it start, and choose **Stop everything** in the tray menu. Its next step is blocked and the label comes up. This also stops every other agent on your computer, so finish what you need first.
+
 **In a mode that doesn't ask:** add an always-ask rule for `git push*` in **History & rules**, let the agent run in Auto mode or with Full access, and ask it to push. Everything else runs by itself, and the push brings up the card.
 
 ## A 45-second story

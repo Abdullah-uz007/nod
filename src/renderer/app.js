@@ -9,6 +9,9 @@
   const stack = document.getElementById('stack');
   const live = document.getElementById('live');
   const toastBox = document.getElementById('toasts');
+  const stoppedBox = document.getElementById('stopped');
+  const CARD_WIDTH = 380;
+  const ROOM = 16; // around everything, for the shadows
   const TOAST_MS = 3600;
   const FINISHED_MS = 30000; // how long a finished card stays while you're there to see it
 
@@ -19,6 +22,7 @@
     denied: { tone: 'deny', icon: 'x', text: () => 'Denied', sub: (agent, card) => card.said || `${agent} will try another way` },
     deferred: { tone: 'neutral', icon: 'back', text: (agent) => `Passed to ${agent}`, sub: () => 'Answer it there' },
     elsewhere: { tone: 'neutral', icon: 'check', text: (agent) => `Handled in ${agent}` },
+    stopped: { tone: 'deny', icon: 'stop', text: () => 'Stopped', sub: (agent) => `${agent} won't go on` },
     expired: {
       tone: 'neutral',
       icon: 'clock',
@@ -42,7 +46,7 @@
   let busy = false;
   let pendingState = null;
   let armTimer = 0;
-  let lastHeight = -1;
+  let lastSize = '';
   const seen = new Set();
 
   // ---------- small DOM helpers ----------
@@ -530,10 +534,11 @@
 
   function report() {
     const showing = stack.querySelector('.card') || toastBox.querySelector('.toast');
-    const height = showing ? Math.ceil(document.body.getBoundingClientRect().height) : 0;
-    if (height !== lastHeight) {
-      lastHeight = height;
-      api.reportSize(height);
+    const height = showing || !stoppedBox.hidden ? Math.ceil(document.body.getBoundingClientRect().height) : 0;
+    const width = Math.ceil(showing ? CARD_WIDTH : stoppedBox.getBoundingClientRect().width) + 2 * ROOM;
+    if (`${width}x${height}` !== lastSize) {
+      lastSize = `${width}x${height}`;
+      api.reportSize({ width, height });
     }
   }
 
@@ -576,6 +581,7 @@
     settings = { ...settings, ...(state.settings || {}) };
     document.body.classList.toggle('capture', Boolean(settings.capture));
     document.body.classList.toggle('from-top', String(settings.position).startsWith('top'));
+    document.body.classList.toggle('centered', String(settings.position).endsWith('center'));
     if (settings.room) document.body.style.setProperty('--room', `${settings.room}px`);
     const next = Array.isArray(state.cards) ? state.cards : [];
     const fresh = next.filter((c) => !seen.has(c.id));
@@ -592,6 +598,7 @@
   }
 
   function onState(state) {
+    showStopped(state.stopped);
     if (busy) {
       pendingState = state;
       return;
@@ -707,26 +714,55 @@
     }
   }
 
-  // ---------- rule decisions ----------
+  // ---------- stop everything ----------
 
-  /** A short note that one of your rules answered for you, so nothing happens out of sight. */
+  /** The label that stays on screen while your agents are stopped, with the way out on it. */
+  function showStopped(stopped) {
+    const said = stopped ? JSON.stringify(stopped) : '';
+    if (said === (stoppedBox.dataset.said || '')) return;
+    if (stopped && stoppedBox.hidden) announce('All agents are stopped.');
+    stoppedBox.dataset.said = said;
+    stoppedBox.hidden = !stopped;
+    stoppedBox.replaceChildren();
+    if (stopped) {
+      const sign = el('span', 'stopped-icon');
+      sign.append(icon('stop', 15));
+      const button = el('button', 'btn btn-resume', 'Let them work');
+      button.type = 'button';
+      button.addEventListener('click', () => api.resume());
+      stoppedBox.append(sign, el('span', 'stopped-title', 'All agents are stopped'), button);
+      stoppedBox.append(...stopped.gaps.map((gap) => el('span', 'stopped-gap', gap)));
+    }
+    report();
+  }
+
+  // ---------- short notes ----------
+
+  const NOTES = {
+    deny: { tone: 'blocked', icon: 'shield', title: 'Blocked by your rule', rule: 'Never allow' },
+    allow: { tone: 'allowed', icon: 'check', title: 'Allowed by your rule', rule: 'Always allow' },
+    stop: { tone: 'blocked', icon: 'stop', title: 'Stopped' },
+    resume: { tone: 'allowed', icon: 'check', title: 'Agents can work again' },
+  };
+
+  /** A short note that something was answered for you, so nothing happens out of sight. */
   function showToast(t) {
-    const blocked = t.action === 'deny';
-    const node = el('div', `toast ${blocked ? 'blocked' : 'allowed'}`);
+    const spec = NOTES[t.action];
+    const node = el('div', `toast ${spec.tone}`);
     node.dataset.agent = t.agent;
-    const icon = el('div', 'toast-icon');
-    icon.append(window.NodIcons.icon(blocked ? 'shield' : 'check', 15));
+    const sign = el('div', 'toast-icon');
+    sign.append(icon(spec.icon, 15));
     const head = el('div', 'toast-head');
-    head.append(
-      el('span', 'toast-title', blocked ? 'Blocked by your rule' : 'Allowed by your rule'),
-      el('span', 'toast-from', [t.agentName, t.project].filter(Boolean).join(' · ')),
-    );
-    const text = el('div', 'toast-text', t.subject);
-    const rule = el('div', 'toast-rule', `${blocked ? 'Never allow' : 'Always allow'} ${t.pattern}${t.note ? ` · ${t.note}` : ''}`);
-    node.append(icon, head, text, rule);
+    head.append(el('span', 'toast-title', spec.title), el('span', 'toast-from', [t.agentName, t.project].filter(Boolean).join(' · ')));
+    const body = el('div', 'toast-body');
+    body.append(head);
+    if (t.subject) body.append(el('div', 'toast-text', t.subject));
+    const why = [t.pattern && `${spec.rule} ${t.pattern}`, t.note].filter(Boolean).join(' · ');
+    if (why) body.append(el('div', 'toast-rule', why));
+    node.append(sign, body);
     toastBox.prepend(node);
     while (toastBox.children.length > 3) toastBox.lastElementChild.remove();
-    announce(`${blocked ? 'Blocked' : 'Allowed'} by your rule: ${t.agentName}, ${lowerFirst(t.title)}`);
+    announce(t.agentName ? `${spec.title}: ${t.agentName}, ${lowerFirst(t.title)}` : `${spec.title}. ${why}`);
     report();
     if (settings.capture) return;
     setTimeout(() => {

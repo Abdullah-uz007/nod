@@ -16,6 +16,14 @@ const NOTE_LEAD = 'The user denied this request from Nod. To tell you how to pro
 // them. (In an alphabet with more bytes per letter it's about half. The model can see the hole.)
 const MAX_NOTE = Object.freeze({ claude: 4000, codex: 600 });
 
+// While everything is stopped. The agent may read this much later, when you tell it to go on.
+const STOP_MESSAGE =
+  "The user stopped all agents with Nod, so this didn't run. Don't try anything else, not even another way. " +
+  'Say in one sentence where you left off, then wait until the user tells you to go on. ' +
+  '(Agents can work again once the user chooses "Let agents work again" in Nod\'s menu.)';
+
+const STOP_NOTE = 'You stopped all agents with Nod.';
+
 /** Your note with a no, or ''. It comes from the card's page, so it's checked like anything from there. */
 function readNote(agent, note) {
   return typeof note === 'string' ? note.trim().slice(0, MAX_NOTE[agent]) : '';
@@ -61,4 +69,19 @@ function buildCheck(permissionDecision, permissionDecisionReason) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } };
 }
 
-module.exports = { buildResponse, buildCheck, readNote, denial, ACTIONS, DENY_MESSAGE, NOTE_LEAD, MAX_NOTE };
+/**
+ * The answer to anything an agent wants while everything is stopped. Claude Code's turn ends right
+ * there, as if you had pressed Esc. Codex can't be told that. Worse, it takes an answer with
+ * "continue" in it for a mistake and runs the action, so it only gets the no and the message.
+ * @param {'claude'|'codex'} agent
+ * @param {string} hookEventName  The hook that asks: PreToolUse or PermissionRequest.
+ */
+function buildStop(agent, hookEventName) {
+  const claude = agent === 'claude';
+  if (hookEventName === 'PreToolUse') {
+    return { ...buildCheck('deny', STOP_MESSAGE), ...(claude && { continue: false, stopReason: STOP_NOTE }) };
+  }
+  return decision({ behavior: 'deny', message: STOP_MESSAGE, ...(claude && { interrupt: true }) });
+}
+
+module.exports = { buildResponse, buildCheck, buildStop, readNote, denial, ACTIONS, DENY_MESSAGE, STOP_MESSAGE, NOTE_LEAD, MAX_NOTE };

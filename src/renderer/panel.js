@@ -25,8 +25,10 @@
     deferred: { label: 'Passed to agent', tone: 'muted' },
     elsewhere: { label: 'Answered in agent', tone: 'muted' },
     expired: { label: 'Timed out', tone: 'muted' },
+    stopped: { label: 'Stopped', tone: 'no' },
+    resumed: { label: 'Working again', tone: 'ok' },
   };
-  const BY = { you: 'by you', rule: 'by a rule', agent: 'in the agent', timeout: 'no answer', pause: 'while paused' };
+  const BY = { you: 'by you', rule: 'by a rule', agent: 'in the agent', timeout: 'no answer', pause: 'while paused', stop: 'while stopped' };
   const KINDS = { shell: 'Commands', edit: 'File changes', read: 'File reads', web: 'Websites', mcp: 'MCP tools', any: 'Anything' };
   const AGENTS = { any: 'Any agent', claude: 'Claude Code', codex: 'Codex' };
   // In the order Nod checks them.
@@ -138,8 +140,9 @@
     if (e.project) meta.append(el('span', 'sep', '·'), el('span', 'project', e.project));
     meta.append(el('span', 'sep', '·'), el('span', 'kind', e.title));
     if (e.risk && e.risk !== 'none') meta.append(el('span', `risk ${e.risk}`, e.risk === 'danger' ? 'Risky' : 'Careful'));
-    const question = e.kind === 'question';
-    const subject = question ? el('div', 'subject words', e.subject) : el('code', 'subject', e.subject);
+    // Rules are about what agents do, so there are none for questions and for what you did yourself.
+    const words = ['question', 'switch'].includes(e.kind);
+    const subject = words ? el('div', 'subject words', e.subject) : el('code', 'subject', e.subject);
     subject.title = e.subject;
     what.append(meta, subject);
     if (e.risk && e.risk !== 'none' && e.reasons && e.reasons.length) what.append(el('div', 'reasons', e.reasons.join(' · ')));
@@ -159,8 +162,7 @@
     result.append(el('span', 'by', by));
 
     row.append(whenBox, what, result);
-    // Rules are about what agents do, so there are none for questions.
-    if (question) return row;
+    if (words) return row;
     const actions = el('div', 'actions');
     actions.append(...Object.keys(ACTIONS).map((a) => smallButton(`${ACTIONS[a].label}…`, () => ruleFrom(e, a))));
     row.append(actions);
@@ -171,7 +173,7 @@
     const list = $('#history-list');
     const rows = state.history.filter(shown);
     list.replaceChildren(...rows.slice(0, 500).map(historyRow));
-    const all = state.history;
+    const all = state.history.filter((e) => e.kind !== 'switch');
     const count = (test) => all.filter(test).length;
     const answered = count((e) => e.outcome === 'answered');
     const counts = [
@@ -183,7 +185,7 @@
     $('#stats').textContent = all.length ? `${all.length} request${all.length === 1 ? '' : 's'}: ${counts.join(', ')}.` : '';
     const empty = $('#history-empty');
     empty.hidden = rows.length > 0;
-    if (!all.length) {
+    if (!state.history.length) {
       empty.textContent = state.historyEnabled
         ? 'Nothing yet. When an agent asks for permission, the request and its answer appear here.'
         : 'History is off. Turn on "Keep history" to record requests and answers on this computer.';

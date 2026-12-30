@@ -36,11 +36,14 @@ contextBridge.exposeInMainWorld('nod', {
   openChat(id) {
     ipcRenderer.send('nod:open', String(id));
   },
+  resume() {
+    ipcRenderer.send('nod:resume');
+  },
   shown(id) {
     ipcRenderer.send('nod:shown', String(id));
   },
-  reportSize(height) {
-    ipcRenderer.send('nod:size', Math.max(0, Math.round(Number(height) || 0)));
+  reportSize({ width, height }) {
+    ipcRenderer.send('nod:size', { width: Math.round(Number(width) || 0), height: Math.round(Number(height) || 0) });
   },
   ready() {
     ipcRenderer.send('nod:ready');

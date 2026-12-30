@@ -10,11 +10,13 @@ const ASSETS = path.join(__dirname, '..', '..', 'assets', 'tray');
 const IS_MAC = process.platform === 'darwin';
 const IS_LINUX = process.platform === 'linux';
 
-/** @param {'normal'|'alert'|'paused'} state */
+const TEMPLATES = { paused: 'trayPausedTemplate.png', stopped: 'trayStoppedTemplate.png' };
+
+/** @param {'normal'|'alert'|'paused'|'stopped'} state */
 function trayImage(state) {
   if (IS_MAC) {
     // Template images are tinted by macOS; the waiting count is shown as text next to the icon.
-    const image = nativeImage.createFromPath(path.join(ASSETS, state === 'paused' ? 'trayPausedTemplate.png' : 'trayTemplate.png'));
+    const image = nativeImage.createFromPath(path.join(ASSETS, TEMPLATES[state] || 'trayTemplate.png'));
     image.setTemplateImage(true);
     return image;
   }
@@ -29,7 +31,7 @@ class NodTray {
   /**
    * @param {object} o
    * @param {() => Electron.MenuItemConstructorOptions[]} o.menu
-   * @param {() => {state: 'normal'|'alert'|'paused', tooltip: string, count: number}} o.status
+   * @param {() => {state: 'normal'|'alert'|'paused'|'stopped', tooltip: string, count: number}} o.status
    */
   constructor({ menu, status }) {
     this.menu = menu;

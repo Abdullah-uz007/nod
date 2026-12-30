@@ -269,6 +269,7 @@ Some hooks also have a `statusMessage`, the text the agent shows while it waits.
 | Answer a question from Claude Code | Click an option, or write your own answer. With several questions, several answers or previews to compare, choose first and then press **Send**. |
 | Answer in the agent | Click **Answer in Claude Code** or **Answer in Codex**. The agent's own prompt takes over. |
 | Take a break | Tray → **Pause**. Agents ask you directly until you resume. Your never-allow rules still hold. |
+| Stop all agents | Tray → **Stop everything**. No agent can do anything until you choose **Let agents work again** (see [below](#stop-everything)). |
 | Review answers and set rules | Tray → **History & rules…** |
 | See some sample cards | Tray → **Show a demo**. Nothing in it is real, so any answer is fine. |
 
@@ -306,6 +307,24 @@ When an agent has worked for a minute or more, a card tells you that it's done: 
 If an error ended the work, Claude Code's card says **Stopped after** instead. Codex doesn't report that, so there you get no card.
 
 The list of files comes from what the agent notes in its chat. Files that a command changed, not the agent's own editing tools, are only in there in Claude Code, and only for Git projects. For Codex, the files its subagents changed are missing.
+
+## Stop everything
+
+For when an agent does something you didn't want, or you just need them all to hold still. Choose **Stop everything** in the tray menu, and Claude Code and Codex can't run a command, change a file or use any other tool, in every mode and in every chat, subagents included. **Let agents work again** ends it.
+
+<p align="center">
+  <img src="docs/images/stopped-dark.png" width="420" alt="A small dark label with a red square: All agents are stopped. Next to it is a button: Let them work. Above it, a note says that Nod just stopped Claude Code from running npm run db:migrate.">
+</p>
+
+- **Cards that are waiting get a no**, and no new ones come up.
+- **You can't forget it's on.** A small label stays on screen until you let agents work again, there or in the menu.
+- **It holds without Nod.** Quit Nod or restart your computer, and it's still on.
+- **Agents don't look for a way around it.** Claude Code's turn ends on the spot. Codex can't be ended from outside, so it's told to stop and wait for you.
+- **They don't start again by themselves.** Once they can work again, tell each one to go on.
+
+**Pause** is something else: it turns off the cards, and the agents go on working.
+
+What it can't stop is a command that's already running, an agent on another computer or in the cloud, and what [rules can't see](#what-rules-cant-see) either. If it may not reach one of your agents, for example because that agent isn't connected, the label says so.
 
 ## Rules
 
@@ -382,7 +401,7 @@ Rules judge what an agent says it's about to do. They're a guard, not a sandbox,
 
 ## History
 
-Every request is recorded on your computer in `~/.nod/history.jsonl`: when, which agent and project, what it asked, how risky it was, and who answered (you, a rule, the agent's own prompt, or the timeout). Your answers to questions and your notes are kept too.
+Every request is recorded on your computer in `~/.nod/history.jsonl`: when, which agent and project, what it asked, how risky it was, and who answered (you, a rule, the agent's own prompt, or the timeout). Your answers to questions and your notes are kept too, and so is when you stopped everything and what that blocked.
 
 - **Secrets are masked.** Values that look like API keys, tokens or passwords are masked before anything is written.
 - **Changes show.** Each entry carries a fingerprint of the one before it, so an entry edited or removed outside Nod shows up as a failed tamper check.
@@ -415,6 +434,7 @@ Nod keeps them in `~/.nod`. On Windows, `~` is your user folder, such as `C:\Use
 | `rules.json` | Your rules |
 | `history.jsonl` | The history |
 | `bridge/` | The scripts the hooks run. Nod renews them when it starts. |
+| `stopped` | Only there while everything is stopped. Without it, agents can work. |
 
 ## How it works
 
@@ -431,7 +451,7 @@ flowchart LR
 
 Both agents have a `PermissionRequest` hook that runs right before they would ask you something. Nod's hook sends the request to a small server inside the app, which keeps the connection open while the card is up. **Your answer becomes the hook's response**, with your note if you wrote one, and also when Claude Code asks you to choose. If anything goes wrong (Nod is closed, paused, crashes, or you don't answer), the agent shows its own prompt as if Nod weren't there.
 
-They also have a `PreToolUse` hook that runs before every action, asked about or not. That's where your never-allow and always-ask rules are checked, by a script that doesn't need Nod to be running. It never says yes: it blocks, asks, or stays out of the way.
+They also have a `PreToolUse` hook that runs before every action, asked about or not. That's where your never-allow and always-ask rules are checked, and whether you've stopped everything, by a script that doesn't need Nod to be running. It never says yes: it blocks, asks, or stays out of the way.
 
 The third one, `Stop`, runs when the agent has finished. It brings the agent's last message. The time and the files come from the end of the chat's transcript, a file that both agents keep on your computer.
 
@@ -464,6 +484,12 @@ No. Nod needs an agent with a permission hook it can answer, and chat apps don't
 <summary><b>What happens if Nod isn't running?</b></summary>
 <br>
 The agent asks you in its own window, as it always did. Your never-allow and always-ask rules are still checked, but Codex can't ask about an always-ask rule on its own, so it doesn't run that action. What happens while Nod is closed isn't in the history.
+</details>
+
+<details>
+<summary><b>My agent says I stopped it with Nod. How do I let it go on?</b></summary>
+<br>
+Choose <b>Let agents work again</b> in Nod's tray menu, then tell the agent to go on. If Nod isn't running, start it, or delete the file <code>stopped</code> in <code>~/.nod</code>. That does the same.
 </details>
 
 <details>
@@ -532,7 +558,7 @@ It sees only what the agent reports, such as the command, the edit or the questi
 npm start                     # run Nod from source
 npm test                      # unit and integration tests (seconds)
 npm run e2e                   # starts the real app and clicks through it
-node scripts/verify-rules.js  # checks rules, questions and notes with the real Claude Code and Codex
+node scripts/verify-rules.js  # checks rules, stopping, questions and notes with the real Claude Code and Codex
 npm run demo                  # sends sample requests to a running Nod
 npm run screenshots           # re-renders the card images in docs/images
 npm run screenshots:panel     # re-renders the History & rules images

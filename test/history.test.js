@@ -93,6 +93,23 @@ test('your note with a no is kept too, masked like the rest', () => {
   assert.match(withNote, /,"Use pnpm\.\nIts token is npm_•••"$/);
 });
 
+test('stopping everything is part of the history, and so is what it blocked', () => {
+  const { history } = store();
+  history.recordSwitch(true);
+  history.record({ card: card('npm test'), outcome: 'denied', by: 'stop' });
+  history.recordSwitch(false);
+  const entries = history.list();
+  assert.deepEqual(entries.map((e) => [e.subject, e.outcome, e.by]), [
+    ['You let agents work again', 'resumed', 'you'],
+    ['npm test', 'denied', 'stop'],
+    ['You stopped all agents', 'stopped', 'you'],
+  ]);
+  assert.equal(history.verify().ok, true);
+  assert.match(toCSV(entries), /Nod,,switch,Stop everything,You stopped all agents,none,stopped,you/);
+  history.setEnabled(false);
+  assert.equal(history.recordSwitch(true), null);
+});
+
 test('masking keeps ordinary commands as they are', () => {
   for (const plain of ['npm test -- --watch=false', 'git push origin main', 'node scripts/token-report.js', 'cat README.md']) {
     assert.equal(redact(plain), plain);

@@ -14,10 +14,10 @@ const WINDOW_WIDTH = CARD_WIDTH + SHADOW_PAD * 2;
  * @param {'top-right'|'top-center'|'bottom-right'|'bottom-center'} o.position
  * @param {{x:number, y:number, width:number, height:number}} o.workArea
  * @param {number} o.height  Window height the page asked for.
+ * @param {number} [o.width]  Less than usual when there's no card, so the window covers no more than it has to.
  * @returns {{x:number, y:number, width:number, height:number}}
  */
-function cardBounds({ position, workArea, height }) {
-  const width = WINDOW_WIDTH;
+function cardBounds({ position, workArea, height, width = WINDOW_WIDTH }) {
   const h = Math.max(1, Math.min(Math.round(height), workArea.height - EDGE_GAP * 2));
   const centered = String(position).endsWith('center');
   const top = String(position).startsWith('top');

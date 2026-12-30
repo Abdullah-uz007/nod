@@ -1,6 +1,6 @@
 # Nod: system design
 
-Nod is a small desktop app that answers your AI coding agents' permission prompts from a floating card. When Claude Code or Codex needs your OK to run a command or edit a file, the card appears on top of whatever you're doing. You read exactly what the agent wants, then allow or deny it with a click or a shortcut, without switching windows, and with a no you can say what to do instead. When Claude Code gives you options to choose from, you choose on the card too, and when an agent has finished something longer, a card tells you. Your own rules can answer requests for you, and the ones that stop or ask hold even when the agent runs without asking.
+Nod is a small desktop app that answers your AI coding agents' permission prompts from a floating card. When Claude Code or Codex needs your OK to run a command or edit a file, the card appears on top of whatever you're doing. You read exactly what the agent wants, then allow or deny it with a click or a shortcut, without switching windows, and with a no you can say what to do instead. When Claude Code gives you options to choose from, you choose on the card too, and when an agent has finished something longer, a card tells you. Your own rules can answer requests for you, and the ones that stop or ask hold even when the agent runs without asking. And one switch stops every agent at once.
 
 This document explains how it works and why it's built this way.
 
@@ -63,6 +63,7 @@ Never-allow and always-ask rules would be worth little if they only applied when
 | No rule applies | No output, so the agent's own settings decide | Same |
 | Never allow | `"permissionDecision":"deny"` with the reason. It holds in every mode. | Same |
 | Always ask | `"permissionDecision":"ask"`. Claude Code then asks in every mode, and its question reaches the card through `PermissionRequest`. `claude -p` has nobody to ask, so there it means no. | Codex ignores `"ask"` and runs the action, so the check holds it instead: it passes the action to Nod, which shows the card. Only a yes lets it go on, and a no brings your note back as the reason. |
+| You've stopped everything | Deny, plus `"continue":false`, which ends the turn. On its own, `"continue":false` would let the action run first. | Deny, and nothing else. With `continue` in it, Codex drops the whole answer and runs the action. |
 | The check fails or can't start | `"onFailure":"block"` stops the action (Claude Code 2.1.295 or later) | Codex runs the action. It has no setting like that. |
 | What never reaches it | Files mentioned with `@`, and commands a skill runs while it loads | The hosted web search, and text typed into a program that's already running |
 
@@ -132,6 +133,7 @@ The HTTP request stays open, which makes it a long poll, until you decide. **The
 | Rules | `src/core/rules.js` | One set of never-allow, always-ask and allow rules for every agent (see Rules and history). |
 | Rule check | `src/core/check.js`, `src/core/bundle.js` | Applies never-allow and always-ask rules before every action. Agents run a packed copy of it, so it works without the app. |
 | Command reader | `src/core/shell.js`, `shell-lexer.js`, `shell-code.js` | Reads a shell command for the rules: which programs it starts, which files it changes or reads, and which sites it visits. |
+| Stop switch | `src/core/stop.js` | The file that says everything is stopped. The rule check, the server and the app all look at it. |
 | History | `src/core/history.js` | A local log of every request and who answered it, with secrets masked. |
 | Card UI | `src/renderer/index.html`, `app.js`, `questions.js`, `note.js`, `styles.css` | Plain HTML, CSS, and JS. Display only: it never sees raw payloads, only the normalized card. |
 | History & rules window | `src/renderer/panel.*` | Browse and export the history, and add or remove rules. |
@@ -207,6 +209,24 @@ A chat has one card at most. It goes away when the chat goes on, whether you wro
 
 Not on the card, because Nod can't know: files that Codex's commands or subagents changed, and files that Claude Code's commands changed outside of Git projects. The agents don't note those in the chat's transcript.
 
+## Stop everything
+
+The switch is a file, `~/.nod/stopped`. While it's there, the rule check blocks every action, before it looks at any rule. A file has three advantages over a setting inside the app: the check can see it while Nod is closed, it's still there after a restart, and you can remove it by hand. The app watches its folder, so the label and the tray follow the file, whoever changed it. If the file can't be read, that counts as stopped. Only when it's missing can agents work.
+
+A plain no isn't enough, because an agent that's told no tries another way. So the answer also has to end the work:
+
+| | Claude Code | Codex |
+|---|---|---|
+| An action is about to run | Blocked, and the turn ends. The model isn't asked again. | Blocked. The message tells the model to say where it left off and to wait. |
+| A card is up | A no with `"interrupt":true`, which is the same as pressing Esc | A no with that message |
+| A subagent | Its own work ends. The main chat may say something about that, and ends at its next action. | Blocked, with that message |
+
+This isn't in Codex's hands alone: whatever its model tries next is blocked too.
+
+Nothing starts by itself afterwards. Nod can't write to a chat, so you tell each agent to go on. A yes you gave before the stop doesn't count after it.
+
+While everything is stopped, no agent can lift the stop either, because that would be an action too. What gets past it is what gets past the rules, plus everything that was already running: Nod blocks actions, it doesn't end programs.
+
 ## Failure modes
 
 Without a never-allow or always-ask rule in play, every path below ends at the agent's own prompt. None of them ends in a silent approval or a stuck agent.
@@ -223,11 +243,13 @@ Without a never-allow or always-ask rule in play, every path below ends at the a
 | A finish can't be read, or Nod is closed when the agent finishes | There's no finished card. The agent notices nothing. |
 | The port is taken | The tray says so and the hooks fail open. Change the port in `~/.nod/config.json` and run setup again. |
 
-Never-allow and always-ask rules fail the other way:
+Never-allow and always-ask rules, and a stop, fail the other way:
 
 | What happens | Result |
 |---|---|
 | Nod isn't running, or is paused | Never-allow rules still block. For always-ask rules, Claude Code asks in its own window, and Codex doesn't run the action. |
+| Nod isn't running, or is paused, while everything is stopped | Every action is still blocked. |
+| The stop can't be saved, or can't be lifted | Nod says so, with the reason, and nothing changes. |
 | You don't answer a card for an action that Codex is holding | It doesn't run. The check answers five seconds before Codex's own time limit, because after that Codex would run it. |
 | `rules.json` can't be read | Nod can't know what you never allow, so it asks about everything until the file is fixed. The tray and the rules window say so. |
 | The check can't make sense of an action | The action is blocked, and the agent is told to tell you. |
@@ -350,7 +372,7 @@ When a rule decides, a short card says so ("Blocked by your rule"), so nothing h
 
 ### History
 
-Every request and its outcome is added to `~/.nod/history.jsonl` on your computer: when, which agent and project, what it asked, the risk level, and who answered it (you, a rule, the agent's own prompt, or the timeout), with the answers you chose and the note you wrote. Values that look like secrets are masked before they're written. Each entry stores the SHA-256 hash of the one before it, so editing or removing an entry outside Nod breaks the chain, and the window says so. Trimming the oldest entries is expected and doesn't. The history keeps the latest 5,000 entries, and you can export it as JSON or CSV, clear it, or turn it off. CSV cells that a spreadsheet would run as a formula are escaped, because agents choose that text.
+Every request and its outcome is added to `~/.nod/history.jsonl` on your computer: when, which agent and project, what it asked, the risk level, and who answered it (you, a rule, the agent's own prompt, or the timeout), with the answers you chose and the note you wrote. Values that look like secrets are masked before they're written. Each entry stores the SHA-256 hash of the one before it, so editing or removing an entry outside Nod breaks the chain, and the window says so. Stopping everything and letting agents work again are entries too. Trimming the oldest entries is expected and doesn't break it. The history keeps the latest 5,000 entries, and you can export it as JSON or CSV, clear it, or turn it off. CSV cells that a spreadsheet would run as a formula are escaped, because agents choose that text.
 
 ## Technology choices
 
@@ -372,6 +394,7 @@ Every request and its outcome is added to `~/.nod/history.jsonl` on your compute
 - **Notes:** the speech bubble next to **Deny** opens a text field on the card, and the buttons become **Back** and **Deny with note**. The bubble is on the far side of **Allow**, so a click that misses it lands on **Deny**. **Back** keeps what you wrote, but only this field sends it. Without any words it's a plain no.
 - **Questions:** the question is the title, and every option is a button with its explanation. One question with one choice is a single click. Several questions become tabs, and "choose all that apply" becomes checkboxes. Then nothing goes out until every question has an answer and you press **Send**, and the same goes for options with a preview, so you can compare them first. The last row takes your own words. Previews are shown as text. Claude Code can also send small web pages as previews, and the card never draws those, because they could look like anything.
 - **Finished cards:** a green check, "Finished in 12 min" and the chat's name, then up to three lines of the agent's own words, and one line for the files. **Close** and **Open chat** are the only buttons. The card leaves after 30 seconds, but the time stops while you're away (no mouse and no keys for 10 seconds) and while the pointer is on the card. If a request came in between, it starts again. If an error ended the work, it says "Stopped after 7 min" in amber.
+- **Everything stopped:** a small label, "All agents are stopped", with a button that ends it, stays in the card's corner. The window is only as wide as the label, so it covers little. The button wakes up as late as those on a card. Below it, the label names the agents a stop may not reach. The tray icon gets a red square.
 - **Rules on the card:** when an always-ask rule brought the card up, it names the rule and shows your note, and leaves out **Always allow**.
 - **States:** arriving, arming, pending, deciding (the button morphs into a check or cross), and closed (as allowed, denied, answered elsewhere, or timed out).
 - **Queue:** the top card is fully visible and up to two more peek out behind it, with a "1 of 3" counter.
@@ -386,8 +409,8 @@ Every request and its outcome is added to `~/.nod/history.jsonl` on your compute
 
 - **Unit** (`npm test`): risk warnings, normalization for every tool type, patch parsing, diffing, decision JSON, setup merges, your rules and the reading of shell commands, the queue, what finished cards say and when they come, card placement, and shortcut parsing. They use temporary folders and never your real config.
 - **Integration** (`npm test`): server round trips (auth, Origin and Host checks, hang-up detection, pause) and the bridge (forwarding, and failing open when Nod is down). The exact Codex command also runs in both shells Codex may use, from a folder with spaces and other special characters in its name. The rule check runs as its own process, the way agents start it, with Nod open, paused, closed and hanging.
-- **App end to end** (`npm run e2e`): starts the real app with a throwaway settings folder, sends hook requests the way an agent does, clicks the real buttons through the DevTools protocol, answers questions and writes notes by mouse and keyboard, and checks every answer. It also builds and clicks the real tray menu to test pausing and moving the card, connects both agents in throwaway folders and runs exactly the hook commands it finds there, checks that rules answer (and refuse chained commands), that finished cards come, wait and go when they should, that the history records every answer, and that the History & rules window lists and adds rules. Set `NOD_E2E_APP` to run it against a packaged build.
-- **Rules, questions, notes and finished cards, live** (`node scripts/verify-rules.js`): runs the real Claude Code and Codex, installs the hooks with `npm run setup`, and checks what actually ran: never-allow and always-ask in every mode, file edits, MCP tools, subagents, both kinds of Codex models, slow answers, answers given in Claude Code's own window, Nod closed, and the check missing. For Claude Code's questions it checks that your answers reach the model, in every mode, and for notes that both agents' models get every word of the longest one. For finished cards it checks that they name the files that changed, also when a subagent changed them, and that work a script started doesn't bring one up. The agents talk to a stand-in model on your computer that asks for one harmless action, so it needs no account and costs nothing. All of this depends on how the agents treat their hooks and write their transcripts, so run it after they update.
+- **App end to end** (`npm run e2e`): starts the real app with a throwaway settings folder, sends hook requests the way an agent does, clicks the real buttons through the DevTools protocol, answers questions and writes notes by mouse and keyboard, and checks every answer. It also builds and clicks the real tray menu to test pausing and moving the card, connects both agents in throwaway folders and runs exactly the hook commands it finds there, checks that rules answer (and refuse chained commands), that stopping everything answers the waiting cards and blocks what follows, that finished cards come, wait and go when they should, that the history records every answer, and that the History & rules window lists and adds rules. Set `NOD_E2E_APP` to run it against a packaged build.
+- **Rules, stopping, questions, notes and finished cards, live** (`node scripts/verify-rules.js`): runs the real Claude Code and Codex, installs the hooks with `npm run setup`, and checks what actually ran: never-allow and always-ask in every mode, file edits, MCP tools, subagents, both kinds of Codex models, slow answers, answers given in Claude Code's own window, Nod closed, and the check missing. For Claude Code's questions it checks that your answers reach the model, in every mode, and for notes that both agents' models get every word of the longest one. For finished cards it checks that they name the files that changed, also when a subagent changed them, and that work a script started doesn't bring one up. With everything stopped, it checks that nothing runs, in every mode, in subagents, with a card up and with Nod closed, and that Claude Code doesn't ask its model again. The agents talk to a stand-in model on your computer that asks for one harmless action, so it needs no account and costs nothing. All of this depends on how the agents treat their hooks and write their transcripts, so run it after they update.
 - **A request, live:** `node scripts/verify-claude.js` runs a real `claude -p` session whose PermissionRequest hook points at Nod's server, answered with Deny. The hook is passed with `--settings`, so your own settings files are untouched. This checks the real payload shape without approving anything, and uses a little of your Claude usage. Codex was checked by hand in its desktop app: a real request reached the card, and Allow let the command run.
 - **Visual** (`npm run screenshots`): renders every card type offscreen into `docs/images/`.
 

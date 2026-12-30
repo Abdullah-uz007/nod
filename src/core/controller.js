@@ -5,7 +5,7 @@
 
 const { EventEmitter } = require('node:events');
 const { normalize } = require('./normalize');
-const { buildResponse, buildCheck, readNote, denial, ACTIONS } = require('./decisions');
+const { buildResponse, buildCheck, buildStop, readNote, denial, ACTIONS } = require('./decisions');
 const { denyMessage } = require('./rules');
 const { answersTo } = require('./questions');
 
@@ -33,8 +33,9 @@ class Controller extends EventEmitter {
    * @param {{evaluate: Function, suggest?: Function, add?: Function}} [o.rules]  The user's rules (a RuleStore).
    * @param {(payload: object, onAnswered: () => void) => () => void} [o.follow]  Notices an answer
    *   given in Claude Code itself (see transcript.js).
+   * @param {() => boolean} [o.stopped]  Whether you've stopped everything (see stop.js).
    */
-  constructor({ server, timeoutMs = 600000, armMs = ARM_MS, now = () => Date.now(), rules = null, follow = null }) {
+  constructor({ server, timeoutMs = 600000, armMs = ARM_MS, now = () => Date.now(), rules = null, follow = null, stopped = () => false }) {
     super();
     this.server = server;
     this.rules = rules;
@@ -42,6 +43,7 @@ class Controller extends EventEmitter {
     this.timeoutMs = timeoutMs;
     this.armMs = armMs;
     this.now = now;
+    this.stopped = stopped;
     this.queue = [];
     this.yeses = new Map();
     this.onRequest = (request) => this.add(request);
@@ -75,6 +77,7 @@ class Controller extends EventEmitter {
     } catch {
       card = null;
     }
+    if (this.stopped()) return this.refuse({ id, agent, payload, card, paused });
     if (!card) {
       // A plan, or something the card can't show: the agent asks you itself.
       this.server.respond(id, null);
@@ -97,6 +100,15 @@ class Controller extends EventEmitter {
       return null;
     }
     return this.enqueue({ id, agent, payload, card, receivedAt, rule: verdict.rule });
+  }
+
+  /** Everything is stopped, so this doesn't run, whatever it is. */
+  refuse({ id, agent, payload, card, paused }) {
+    const delivered = this.server.respond(id, buildStop(agent, payload.hook_event_name));
+    if (!card) return null;
+    this.emit('decided', { card, outcome: delivered ? 'denied' : 'elsewhere', by: 'stop', waitedMs: 0 });
+    if (delivered && !paused) this.emit('ruled', { card: { ...card, id }, action: 'stop', rule: null });
+    return null;
   }
 
   /**
@@ -268,13 +280,28 @@ class Controller extends EventEmitter {
    * agent is holding has no prompt, so without your answer it doesn't run.
    */
   releaseAll() {
+    return this.answerAll('pause', ({ held }) => ({ body: null, outcome: held ? 'denied' : 'deferred', held }));
+  }
+
+  /** You stopped everything, so every waiting request gets a no. */
+  stopAll() {
+    this.yeses.clear();
+    return this.answerAll('stop', ({ agent, payload }) => ({
+      body: buildStop(agent, payload.hook_event_name),
+      outcome: 'denied',
+      shown: 'stopped',
+    }));
+  }
+
+  /** Answers every waiting request at once. The card on top shows what happened to it. */
+  answerAll(by, answerTo) {
     const entries = this.queue.splice(0);
     entries.forEach((entry, i) => {
-      const outcome = entry.held ? 'denied' : 'deferred';
+      const { body, outcome, shown = outcome, held } = answerTo(entry);
       entry.unfollow?.();
-      this.server.respond(entry.id, null);
-      this.emit('decided', { card: entry.card, outcome, by: 'pause', rule: entry.rule, waitedMs: this.now() - entry.receivedAt });
-      if (i === 0) this.emit('outcome', { id: entry.id, outcome, ...(entry.held && { held: true }) });
+      this.server.respond(entry.id, body);
+      this.emit('decided', { card: entry.card, outcome, by, rule: entry.rule, waitedMs: this.now() - entry.receivedAt });
+      if (i === 0) this.emit('outcome', { id: entry.id, outcome: shown, ...(held && { held: true }) });
     });
     if (entries.length) this.emit('change');
     return entries.length;
