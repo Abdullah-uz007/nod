@@ -263,6 +263,8 @@ async function main() {
       const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
       await cdp.waitFor(topCard('.btn-allow'), 'the card');
       assert.equal(await cdp.eval(`${topCard('.title')}.textContent`), 'Run a command');
+      assert.equal(await cdp.eval(`${topCard('.btn-allow span')}.textContent`), 'Allow once');
+      assert.equal(await cdp.eval(`${topCard('.btn-note span')}.textContent`), 'Note');
       assert.equal(await cdp.eval(`${topCard('.code')}.textContent.trim()`), '$ npm install zod @tanstack/react-query');
       // Too early: both the page and the app must ignore it.
       await cdp.eval(`${topCard('.btn-allow')}.click()`);
@@ -488,6 +490,17 @@ async function main() {
       };
       const pending = ask('claude-questions');
       await onQuestion(layout);
+      // Simulate a short work area. The options should scroll, keeping Send and the handoff visible.
+      const fits = await cdp.eval(`(() => {
+        const card = ${topCard()};
+        card.style.setProperty('--room', '400px');
+        const options = card.querySelector('.questions');
+        const fits = options.scrollHeight > options.clientHeight && card.offsetHeight <= 400 - 32 - 12
+          && card.scrollHeight === card.clientHeight;
+        card.style.removeProperty('--room');
+        return fits;
+      })()`);
+      assert.ok(fits, 'the action row should stay visible on short screens');
       await sleep(400);
       await cdp.click(here('.option:nth-child(2)'));
       await onQuestion(payment);
