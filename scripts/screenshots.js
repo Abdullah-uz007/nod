@@ -172,7 +172,7 @@ async function shoot(scene) {
         cards,
         settings: {
           capture: true,
-          sound: false,
+          sound: 'off',
           position: 'bottom-right',
           shortcuts: { allow: 'Ctrl+Alt+Y', deny: 'Ctrl+Alt+N' },
         },

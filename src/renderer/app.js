@@ -33,7 +33,7 @@
 
   let settings = {
     position: 'bottom-right',
-    sound: true,
+    sound: 'original',
     shortcuts: null,
     armMs: { normal: 600, danger: 1200 },
     capture: false,
@@ -686,16 +686,83 @@
   };
   let audio = null;
   let pauseTimer = null;
+  let ownBuffer = null;
+  let ownSource = null;
+  let ownVersion = 0;
+  let playing = 0;
+
+  async function decodeSound(bytes) {
+    audio = audio || new AudioContext();
+    const copy = new Uint8Array(bytes);
+    const buffer = await audio.decodeAudioData(copy.buffer);
+    if (!Number.isFinite(buffer.duration) || buffer.duration > 3) throw new Error('long');
+    let peak = 0;
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      const samples = buffer.getChannelData(channel);
+      for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+    }
+    if (!Number.isFinite(peak) || peak <= 0.000001) throw new Error('silent');
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      const samples = buffer.getChannelData(channel);
+      for (let i = 0; i < samples.length; i++) samples[i] *= 0.25 / peak;
+    }
+    return buffer;
+  }
+
+  async function loadOwn(bytes) {
+    const version = ++ownVersion;
+    ownBuffer = null;
+    if (!bytes) return;
+    try {
+      const buffer = await decodeSound(bytes);
+      if (version === ownVersion) ownBuffer = buffer;
+    } catch { /* requests keep the original sound */ }
+  }
 
   // A running audio engine keeps using a little CPU even when it's silent, so it's woken for
   // each chime and paused again once the notes have finished.
-  async function chime(kind) {
-    if (!settings.sound) return;
+  async function chime(kind, preview = null, buffer = null) {
+    if (!preview && (settings.sound === 'off' || settings.sound === false)) return;
     try {
+      const version = ++playing;
       audio = audio || new AudioContext();
       clearTimeout(pauseTimer);
+      if (ownSource) { ownSource.stop(); ownSource = null; }
       if (audio.state !== 'running') await audio.resume();
+      if (version !== playing) return;
       const start = audio.currentTime + 0.01;
+      const choice = kind === 'request' ? preview || settings.sound : 'original';
+      const chosen = choice === 'own' ? buffer || ownBuffer : null;
+      let duration = 0.6;
+      if (chosen) {
+        ownSource = audio.createBufferSource();
+        ownSource.buffer = chosen;
+        ownSource.connect(audio.destination);
+        ownSource.start(start);
+        duration = chosen.duration;
+      } else if (choice === 'mmhm') {
+        for (const [at, length, pitches, level] of [
+          [0, 0.17, [165, 150], 0.18], [0.2, 0.3, [185, 215, 290], 0.216],
+        ]) {
+          const osc = audio.createOscillator();
+          const filter = audio.createBiquadFilter();
+          const gain = audio.createGain();
+          osc.type = 'sawtooth';
+          filter.type = 'lowpass';
+          filter.frequency.value = 520;
+          filter.Q.value = 3;
+          osc.frequency.setValueAtTime(pitches[0], start + at);
+          pitches.slice(1).forEach((pitch, i) => {
+            osc.frequency.exponentialRampToValueAtTime(pitch, start + at + length * (i + 1) / (pitches.length - 1));
+          });
+          gain.gain.setValueAtTime(0.0001, start + at);
+          gain.gain.exponentialRampToValueAtTime(level, start + at + 0.04);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + at + length);
+          osc.connect(filter).connect(gain).connect(audio.destination);
+          osc.start(start + at);
+          osc.stop(start + at + length);
+        }
+      } else {
       for (const [freq, at] of CHIMES[kind]) {
         const osc = audio.createOscillator();
         const gain = audio.createGain();
@@ -708,8 +775,9 @@
         osc.start(start + at);
         osc.stop(start + at + 0.4);
       }
+      }
       // The last note ends about 0.6 s in.
-      pauseTimer = setTimeout(() => audio.suspend().catch(() => {}), 1000);
+      pauseTimer = setTimeout(() => audio.suspend().catch(() => {}), (duration + 0.4) * 1000);
     } catch {
       /* sound is optional */
     }
@@ -824,6 +892,16 @@
   });
 
   if (!api) return;
+  api.onOwnSound(loadOwn);
+  api.onTrySound(async ({ id, kind, bytes, quiet }) => {
+    try {
+      const buffer = bytes ? await decodeSound(bytes) : null;
+      if (!quiet) await chime('request', kind, buffer);
+      api.soundResult(id, 'ok');
+    } catch (err) {
+      api.soundResult(id, ['long', 'silent'].includes(err.message) ? err.message : 'unreadable');
+    }
+  });
   new ResizeObserver(report).observe(document.body);
   api.onState(onState);
   api.onOutcome(onOutcome);

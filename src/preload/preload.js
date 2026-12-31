@@ -9,6 +9,15 @@ contextBridge.exposeInMainWorld('nod', {
   onState(callback) {
     ipcRenderer.on('nod:state', (_event, state) => callback(state));
   },
+  onOwnSound(callback) {
+    ipcRenderer.on('nod:own-sound', (_event, bytes) => callback(bytes));
+  },
+  onTrySound(callback) {
+    ipcRenderer.on('nod:try-sound', (_event, value) => callback(value));
+  },
+  soundResult(id, result) {
+    ipcRenderer.send('nod:sound-result', { id, result });
+  },
   onOutcome(callback) {
     ipcRenderer.on('nod:outcome', (_event, outcome) => callback(outcome));
   },
