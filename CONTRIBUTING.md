@@ -58,6 +58,7 @@ src/core/transcript.js    Closes a card when you answer in Claude Code's own win
 src/core/finish.js        What a finished card says, from the end of the chat's transcript
 src/core/finished.js      When a finished card comes, and when it goes
 src/core/lines.js         Reads transcripts from the end, a piece at a time
+src/core/sound.js         Bounded reads and the private copy of a picked sound
 src/core/history.js       The local, tamper-evident history
 src/core/setup.js         Adds and removes hooks in agent settings, with backups
 src/main/                 Electron: window, tray, shortcuts, dialogs
