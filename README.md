@@ -416,6 +416,8 @@ It keeps the latest 5,000 entries.
 
 In the tray menu, open **Settings** to choose where cards appear and switch between system, dark and light themes. You can also adjust sound, finished cards, rule notifications, shortcuts and startup. History is turned on or off in **History & rules**.
 
+Under **Settings → Sound**, choose **Original**, **Mm-hm?**, **Off**, or **Choose your own…** for a file up to 3 seconds and 2 MB. Picking a sound previews it. Nod keeps a private copy, so moving the original file is fine. Warning and finished cards keep their distinct chimes unless sound is Off.
+
 The rest are in `~/.nod/config.json` (tray → **Settings → Show settings file**). Restart Nod after you edit it.
 
 | Setting | Default | What it sets |

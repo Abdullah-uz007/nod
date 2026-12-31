@@ -404,7 +404,11 @@ Every request and its outcome is added to `~/.nod/history.jsonl` on your compute
 - **Placement:** on the display under your mouse, in a corner you choose (bottom right by default on Windows and Linux, top right on macOS).
 - **Themes:** follows the system, or set dark or light. Honors reduced motion and high contrast.
 - **Accessibility:** the card is an `alertdialog` (a finished one, which needs no answer, a `dialog`) with a live-region announcement, real buttons, visible focus rings, and full keyboard use.
-- **Sound:** a soft two-note chime, and three rising notes for finished work, synthesized with Web Audio, so there are no audio files. You can turn it off.
+- **Sound:** Settings → Sound offers Original (the default two soft notes), Mm-hm? (a synthesized hum), your own file and Off. Selecting one previews it. Danger and finished cards keep their distinct synthesized chimes unless sound is Off. Legacy true and false settings become original and off.
+
+Custom audio is limited to 3 seconds and 2 MB. The main process reads a bounded regular file, then the sandboxed card decodes it through Web Audio without changing the page's media or connection policy. It rejects unreadable, long or silent audio and normalizes its peak to 0.25. Only a numbered reply to a pending validation can accept it. Validation times out after five seconds.
+
+After successful validation, Nod atomically saves a private copy at its home folder's sound/own and records only its display name in the settings. The source path is not stored. A failed validation leaves the old choice intact. If loading fails later, requests use Original. A new chime stops any playing custom clip, and the audio engine sleeps after the clip finishes. The picker does not block card decisions.
 - **Timeout bar:** a hairline along the bottom of the card shows how long until the agent takes the question back, or until a finished card leaves.
 
 ## Testing
