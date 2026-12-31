@@ -130,6 +130,8 @@ Before polishing Nod for a public launch, I looked at what already exists. There
 
 ## Run it yourself
 
+New to Nod? [Follow the five steps with pictures](docs/guide.md).
+
 You'll need [Node.js](https://nodejs.org) 22.12 or later, and Claude Code 2.1 or later, a recent Codex app or CLI, or both.
 
 ```sh
