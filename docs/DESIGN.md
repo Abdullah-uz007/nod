@@ -390,6 +390,11 @@ Every request and its outcome is added to `~/.nod/history.jsonl` on your compute
 
 ## UX spec
 
+**Settings window.** The tray opens a single sandboxed window with Cards, Sound, General and Setup guide pages. Only its main frame can invoke the preferences handler. The main process validates changes and returns UI preferences and agent status without the server token. On first run the guide opens automatically. Connection buttons reuse the existing agent confirmation dialogs, and the demo is optional.
+
+**Personalization.** Volume defaults to 100 percent and scales the final Web Audio output for previews, clips and built-in chimes. The color picker stores a six-digit hex accent. The preview and card share light and dark contrast adjustments. Warning colors retain their meaning. A card enters from its configured edge over 360 ms and fades back over 220 ms. Reduced motion uses a fade.
+
+
 - **Tray menu:** The first line shows Nod's status. **Stop everything** sits on its own. **Pause cards** changes to **Resume cards** when you pause. Agent connections stay in the main menu, with card preferences and the config file under **Settings**.
 - **Card:** 380 px wide with an 18 px radius. It shows the agent and project at the top, then a title and plain-language summary, then the details (command, diff, file preview, or URL), then actions.
 - **Actions:** **Deny** and **Allow once** (or **Allow anyway** on high-risk requests), plus **Always allow** when a rule can be saved, and **Answer in Claude Code** or **Answer in Codex**, which hands the decision back. A card for an action that Codex is holding says "Codex is waiting. No answer means no." instead, because there's no prompt to go back to.

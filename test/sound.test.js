@@ -19,6 +19,19 @@ test('sound settings preserve old choices and reject unsafe names', () => {
   assert.equal(sanitize({ ui: { soundName: 'my sound.wav' } }).ui.soundName, 'my sound.wav');
 });
 
+test('volume and accent accept bounded values and preserve a muted volume', () => {
+  for (const volume of [0, 55, 100]) {
+    const ui = sanitize({ ui: { volume, accent: '#34aAbb' } }).ui;
+    assert.equal(ui.volume, volume);
+    assert.equal(ui.accent, '#34aAbb');
+  }
+  for (const volume of [-1, 101, 3.5, '80', undefined]) {
+    const ui = sanitize({ ui: { volume, accent: 'red' } }).ui;
+    assert.equal(ui.volume, 100);
+    assert.equal(ui.accent, null);
+  }
+});
+
 test('sound files are bounded and a failed save preserves the previous copy', (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nod-sound-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));

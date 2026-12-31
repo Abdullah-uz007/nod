@@ -153,7 +153,7 @@ Then try it without an agent:
 npm run demo
 ```
 
-To have Nod start with your computer instead of running it from a terminal, build an installer for your system with `npm run dist` (it lands in `dist/`), install it, and choose **Settings → Open at login** in the tray menu. The installer isn't code-signed, so the first run needs a click-through:
+To have Nod start with your computer instead of running it from a terminal, build an installer for your system with `npm run dist` (it lands in `dist/`), install it, and choose **Settings → General → Open at login** in the tray menu. The installer isn't code-signed, so the first run needs a click-through:
 
 - **Windows:** if SmartScreen warns you, choose **More info**, then **Run anyway**.
 - **macOS:** the first time, open **System Settings → Privacy & Security** and choose **Open Anyway** for Nod.
@@ -302,7 +302,7 @@ The first two (`⌥⌘Y` and `⌥⌘N` on macOS) work from any app, but only whi
 When an agent has worked for a minute or more, a card tells you that it's done: what it did, in its own words, how long it took, and which files changed. **Open chat** brings up that chat in the Claude or Codex app. A chat in a terminal or an editor has no such button, because Nod can't find its window.
 
 - **There's nothing to answer.** The card leaves after 30 seconds, but only counts the time while you're at the computer. Requests and questions always come first.
-- **You choose when it comes.** Tray → **Settings → Finished card**: after 1 minute of work, after 5, every time, or never.
+- **You choose when it comes.** Tray → **Settings → Cards → Finished card**: after 1 minute of work, after 5, every time, or never.
 - **It comes when the work is really over.** While subagents are still busy, there's no card. When a long job runs in the background, the card waits for that too, up to 5 minutes. Something that keeps running, like a dev server, is named on the card.
 - **It goes when the chat goes on.** Once you write the next message, the card has done its job.
 - **It's only for chats you write in.** `claude -p`, `codex exec` and chats that run on a schedule don't bring up cards. Neither does work you stopped yourself.
@@ -414,17 +414,22 @@ It keeps the latest 5,000 entries.
 
 ## Settings
 
-In the tray menu, open **Settings** to choose where cards appear and switch between system, dark and light themes. You can also adjust sound, finished cards, rule notifications, shortcuts and startup. History is turned on or off in **History & rules**.
+Open **Settings** from Nod's tray icon. Changes save automatically.
+
+- **Cards** shows a sample card. Choose a theme, position and accent color, or click **Default** to reset the accent. Nod adjusts the shade for contrast. Cards ease in and out, following your system's reduced motion preference.
+- **Sound** includes a volume slider for all cards. Use **Preview** to hear the selected request sound at that volume.
+- **General** includes keyboard shortcuts, rule notifications and startup where supported. Manage history in **History & rules**.
+- **Setup guide** opens automatically on first run. Choose an installed agent, confirm the connection and try a demo. You can skip connecting and return here later.
 
 ### Change the pop-up sound
 
 1. Open Nod’s tray menu and select **Settings → Sound**.
 2. Pick **Original** or **Mm-hm?** to preview a built-in request sound. To use a clip from your computer, select **Choose your own…** and pick a WAV, MP3, M4A, OGG, FLAC or MP4 file up to 3 seconds and 2 MB.
-3. Nod previews your clip and shows its filename in the Sound menu. It keeps a private copy, so you can move the source file afterward.
+3. Nod previews your clip and shows its filename under Sound. It keeps a private copy, so you can move the source file afterward.
 
 Regular requests play the selected clip once. For a quick two-part sound, trim a single clip to include both parts at the rhythm you want. Warning and finished cards have their own chimes. Select **Off** to silence all three.
 
-The rest are in `~/.nod/config.json` (tray → **Settings → Show settings file**). Restart Nod after you edit it.
+The rest are in `~/.nod/config.json` (tray → **Settings → General → Show settings file**). Restart Nod after you edit it.
 
 | Setting | Default | What it sets |
 |---|---|---|
