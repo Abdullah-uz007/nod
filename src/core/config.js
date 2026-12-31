@@ -38,7 +38,8 @@ function defaults(platform = process.platform) {
     ui: {
       position: defaultPosition(platform),
       theme: 'system',
-      sound: true,
+      sound: 'original',
+      soundName: null,
       shortcuts: true,
       allowKey: DEFAULT_KEYS.allow,
       denyKey: DEFAULT_KEYS.deny,
@@ -75,7 +76,10 @@ function sanitize(raw, platform) {
     ui: {
       position: POSITIONS.includes(ui.position) ? ui.position : base.ui.position,
       theme: THEMES.includes(ui.theme) ? ui.theme : base.ui.theme,
-      sound: typeof ui.sound === 'boolean' ? ui.sound : base.ui.sound,
+      sound: ui.sound === false ? 'off' : ['original', 'mmhm', 'own', 'off'].includes(ui.sound)
+        ? ui.sound : base.ui.sound,
+      soundName: typeof ui.soundName === 'string' && ui.soundName.length > 0 && ui.soundName.length <= 80
+        && !/[\x00-\x1f\x7f-\x9f]/.test(ui.soundName) ? ui.soundName : null,
       shortcuts: typeof ui.shortcuts === 'boolean' ? ui.shortcuts : base.ui.shortcuts,
       allowKey,
       denyKey,
