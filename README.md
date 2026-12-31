@@ -416,7 +416,13 @@ It keeps the latest 5,000 entries.
 
 In the tray menu, open **Settings** to choose where cards appear and switch between system, dark and light themes. You can also adjust sound, finished cards, rule notifications, shortcuts and startup. History is turned on or off in **History & rules**.
 
-Under **Settings → Sound**, choose **Original**, **Mm-hm?**, **Off**, or **Choose your own…** for a file up to 3 seconds and 2 MB. Picking a sound previews it. Nod keeps a private copy, so moving the original file is fine. Warning and finished cards keep their distinct chimes unless sound is Off.
+### Change the pop-up sound
+
+1. Open Nod’s tray menu and select **Settings → Sound**.
+2. Pick **Original** or **Mm-hm?** to preview a built-in request sound. To use a clip from your computer, select **Choose your own…** and pick a WAV, MP3, M4A, OGG, FLAC or MP4 file up to 3 seconds and 2 MB.
+3. Nod previews your clip and shows its filename in the Sound menu. It keeps a private copy, so you can move the source file afterward.
+
+Regular requests play the selected clip once. For a quick two-part sound, trim a single clip to include both parts at the rhythm you want. Warning and finished cards have their own chimes. Select **Off** to silence all three.
 
 The rest are in `~/.nod/config.json` (tray → **Settings → Show settings file**). Restart Nod after you edit it.
 
