@@ -586,6 +586,9 @@
       clearTimeout(pauseTimer);
       audio.suspend().catch(() => {});
     }
+    const root = document.documentElement;
+    root.classList.toggle('custom', Boolean(settings.accent));
+    root.style.setProperty('--accent', settings.accent || 'transparent');
     document.body.classList.toggle('capture', Boolean(settings.capture));
     document.body.classList.toggle('from-top', String(settings.position).startsWith('top'));
     document.body.classList.toggle('centered', String(settings.position).endsWith('center'));
@@ -628,7 +631,7 @@
       const state = pendingState || next;
       pendingState = null;
       applyState(state);
-    }, 300);
+    }, 240);
   }
 
   function onOutcome({ id, outcome, held, hold }) {
@@ -746,13 +749,16 @@
       if (audio.state !== 'running') await audio.resume();
       if (version !== playing) return;
       const start = audio.currentTime + 0.01;
+      const output = audio.createGain();
+      output.gain.value = (settings.volume ?? 100) / 100;
+      output.connect(audio.destination);
       const choice = kind === 'request' ? preview || settings.sound : 'original';
       const chosen = choice === 'own' ? buffer || ownBuffer : null;
       let duration = 0.6;
       if (chosen) {
         ownSource = audio.createBufferSource();
         ownSource.buffer = chosen;
-        ownSource.connect(audio.destination);
+        ownSource.connect(output);
         ownSource.start(start);
         duration = chosen.duration;
       } else if (choice === 'mmhm') {
@@ -773,7 +779,7 @@
           gain.gain.setValueAtTime(0.0001, start + at);
           gain.gain.exponentialRampToValueAtTime(level, start + at + 0.04);
           gain.gain.exponentialRampToValueAtTime(0.0001, start + at + length);
-          osc.connect(filter).connect(gain).connect(audio.destination);
+          osc.connect(filter).connect(gain).connect(output);
           osc.start(start + at);
           osc.stop(start + at + length);
         }
@@ -786,7 +792,7 @@
           gain.gain.setValueAtTime(0.0001, start + at);
           gain.gain.exponentialRampToValueAtTime(0.07, start + at + 0.015);
           gain.gain.exponentialRampToValueAtTime(0.0001, start + at + 0.38);
-          osc.connect(gain).connect(audio.destination);
+          osc.connect(gain).connect(output);
           osc.start(start + at);
           osc.stop(start + at + 0.4);
         }

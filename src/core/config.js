@@ -40,6 +40,8 @@ function defaults(platform = process.platform) {
       theme: 'system',
       sound: 'original',
       soundName: null,
+      volume: 100,
+      accent: null,
       shortcuts: true,
       allowKey: DEFAULT_KEYS.allow,
       denyKey: DEFAULT_KEYS.deny,
@@ -78,6 +80,8 @@ function sanitize(raw, platform) {
       theme: THEMES.includes(ui.theme) ? ui.theme : base.ui.theme,
       sound: ui.sound === false ? 'off' : ['original', 'mmhm', 'own', 'off'].includes(ui.sound)
         ? ui.sound : base.ui.sound,
+      volume: Number.isInteger(ui.volume) && ui.volume >= 0 && ui.volume <= 100 ? ui.volume : base.ui.volume,
+      accent: typeof ui.accent === 'string' && /^#[a-f0-9]{6}$/i.test(ui.accent) ? ui.accent : null,
       soundName: typeof ui.soundName === 'string' && ui.soundName.length > 0 && ui.soundName.length <= 80
         && !/[\x00-\x1f\x7f-\x9f]/.test(ui.soundName) ? ui.soundName : null,
       shortcuts: typeof ui.shortcuts === 'boolean' ? ui.shortcuts : base.ui.shortcuts,
