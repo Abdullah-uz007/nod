@@ -11,7 +11,7 @@ function ownPath(home = nodHome()) {
 }
 
 function readPicked(file) {
-  const fd = fs.openSync(file, 'r');
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
   try {
     const stat = fs.fstatSync(fd);
     if (!stat.isFile() || !stat.size) throw new Error('unreadable');

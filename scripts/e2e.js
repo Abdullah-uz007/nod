@@ -237,6 +237,7 @@ async function main() {
   let cdp;
   let main;
   let panel;
+  let restarted;
   const results = [];
   const step = async (name, fn) => {
     const started = Date.now();
@@ -257,6 +258,7 @@ async function main() {
     }
     cdp = await Cdp.connect(debugPort);
     main = await Cdp.connect(inspectPort, (t) => t.type === 'node');
+    await main.eval('nodDebug.quietSound()');
     console.log(`Nod is up on port ${port}${packaged ? ` (packaged: ${path.basename(packaged)})` : ''}`);
 
     await step('Claude command: Allow is armed late, then allows', async () => {
@@ -973,6 +975,91 @@ async function main() {
       await panel.waitFor(`[...document.querySelectorAll('#rule-list .rule.ask .pattern')].some((n) => n.textContent === 'docker push*')`, 'the new always-ask rule');
     });
 
+    await step('Sound choices validate local files and preserve the last good choice', async () => {
+      await main.eval(`(() => {
+        nodDebug.savedSoundDialog = nodDebug.dialog.showOpenDialog;
+        nodDebug.dialog.showOpenDialog = () => new Promise((resolve) => { nodDebug.dismissSoundDialog = resolve; });
+        nodDebug.click('Choose your own…');
+      })()`);
+      const duringDialog = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-write'].payload });
+      await cdp.waitFor(topCard('.btn-deny'), 'a card while the picker waits');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      await duringDialog;
+      await main.eval(`(() => {
+        nodDebug.dismissSoundDialog({ canceled: true, filePaths: [] });
+        nodDebug.dialog.showOpenDialog = nodDebug.savedSoundDialog;
+      })()`);
+      await cdp.waitFor('!document.querySelector(".card")', 'the picker test card to leave');
+      const menu = async () => (await main.eval('nodDebug.menu()'))
+        .find((m) => m.label === 'Settings').submenu.find((m) => m.label === 'Sound').submenu;
+      assert.deepEqual((await menu()).filter((m) => m.type !== 'separator').map((m) => m.label),
+        ['Original', 'Mm-hm?', 'Off', 'Choose your own…']);
+      assert.equal((await menu()).find((m) => m.checked).label, 'Off', 'old false stays off');
+      await main.eval("nodDebug.click('Mm-hm?')");
+      assert.equal((await menu()).find((m) => m.checked).label, 'Mm-hm?');
+      // This WAV is generated here. No third-party recording is used by tests.
+      const wav = (seconds, silent = false) => {
+        const rate = 8000;
+        const bytes = Buffer.alloc(44 + Math.round(seconds * rate) * 2);
+        bytes.write('RIFF'); bytes.writeUInt32LE(bytes.length - 8, 4); bytes.write('WAVEfmt ', 8);
+        bytes.writeUInt32LE(16, 16); bytes.writeUInt16LE(1, 20); bytes.writeUInt16LE(1, 22);
+        bytes.writeUInt32LE(rate, 24); bytes.writeUInt32LE(rate * 2, 28);
+        bytes.writeUInt16LE(2, 32); bytes.writeUInt16LE(16, 34); bytes.write('data', 36);
+        bytes.writeUInt32LE(bytes.length - 44, 40);
+        for (let i = 44; i < bytes.length; i += 2) {
+          bytes.writeInt16LE(silent ? 0 : Math.round(Math.sin((i - 44) / 2 / rate * 440 * Math.PI * 2) * 2000), i);
+        }
+        return bytes;
+      };
+      const picked = path.join(home, 'sample.wav');
+      const choose = () => main.eval(`nodDebug.pickSound(${JSON.stringify(picked)})`);
+      fs.writeFileSync(picked, wav(0.2));
+      assert.equal(await choose(), 'ok');
+      const saved = fs.readFileSync(path.join(home, 'sound', 'own'));
+      assert.equal((await menu()).find((m) => m.checked).label, 'Your sound (sample.wav)');
+      for (const [bytes, expected] of [[wav(3.2), 'long'], [wav(0.2, true), 'silent'],
+        [Buffer.from('broken'), 'unreadable'], [Buffer.alloc(2 * 1024 * 1024 + 1), 'big']]) {
+        fs.writeFileSync(picked, bytes);
+        assert.equal(await choose(), expected);
+        assert.deepEqual(fs.readFileSync(path.join(home, 'sound', 'own')), saved);
+        assert.equal((await menu()).find((m) => m.checked).label, 'Your sound (sample.wav)');
+      }
+      // Reloading the card must decode the stored copy without any relaxed page policy.
+      const reloadSoundCard = async () => {
+        await cdp.eval('window.beforeSoundReload = true');
+        await cdp.send('Page.reload');
+        const until = Date.now() + 5000;
+        while (Date.now() < until) {
+          try {
+            if (await cdp.eval('!window.beforeSoundReload && document.body.dataset.soundReady === "yes"')) return;
+          } catch { /* the previous context is going away */ }
+          await sleep(50);
+        }
+        throw new Error('the reloaded sound was not ready');
+      };
+      await reloadSoundCard();
+      for (const [demo, expected] of [['claude-bash', 'own'], ['codex-push', 'danger']]) {
+        const agent = demo === 'claude-bash' ? 'claude' : 'codex';
+        const body = demo === 'claude-bash' ? claudeShell('echo sound-check') : demos[demo].payload;
+        const pending = request(port, token, { route: '/v1/hooks/' + agent, body });
+        await cdp.waitFor(topCard('.btn-deny'), 'a card with a custom sound');
+        await cdp.waitFor(`document.body.dataset.soundKind === '${expected}'`, 'the correct sound');
+        await cdp.eval(`${topCard('.btn-deny')}.click()`);
+        await pending;
+        await cdp.waitFor('!document.querySelector(".card")', 'the card to leave');
+      }
+      fs.unlinkSync(path.join(home, 'sound', 'own'));
+      await reloadSoundCard();
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-write'].payload });
+      await cdp.waitFor(topCard('.btn-deny'), 'the card without its sound file');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      await pending;
+      await cdp.waitFor('!document.querySelector(".card")', 'the card without a file to leave');
+      assert.equal(await cdp.eval('document.body.dataset.soundKind'), 'original');
+      fs.writeFileSync(picked, wav(0.2));
+      assert.equal(await choose(), 'ok');
+    });
+
     await step('Requests without the token are refused', async () => {
       const res = await request(port, 'f'.repeat(64), { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
       assert.equal(res.status, 401);
@@ -988,6 +1075,35 @@ async function main() {
       assert.equal(code, 0);
     });
 
+    await step('A picked sound survives a full restart', async () => {
+      cdp.close();
+      panel.close();
+      restarted = spawn(packaged || electron,
+        packaged ? [`--inspect=${inspectPort}`, `--remote-debugging-port=${debugPort}`]
+          : [`--inspect=${inspectPort}`, ROOT, `--remote-debugging-port=${debugPort}`],
+        { env: { ...process.env, NOD_HOME: home, NOD_DEBUG: '1',
+          CLAUDE_CONFIG_DIR: path.join(agentHome, 'claude'), CODEX_HOME: path.join(agentHome, 'codex') },
+        stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+      restarted.stdout.on('data', (d) => logs.push(String(d)));
+      restarted.stderr.on('data', (d) => logs.push(String(d)));
+      cdp = await Cdp.connect(debugPort);
+      main = await Cdp.connect(inspectPort, (t) => t.type === 'node');
+      await main.eval('nodDebug.quietSound()');
+      await cdp.waitFor('document.body.dataset.soundReady === "yes"', 'the stored sound after restart');
+      const menu = await main.eval('nodDebug.menu()');
+      const sound = menu.find((m) => m.label === 'Settings').submenu.find((m) => m.label === 'Sound').submenu;
+      assert.equal(sound.find((m) => m.checked).label, 'Your sound (sample.wav)');
+      const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-write'].payload });
+      await cdp.waitFor(topCard('.btn-deny'), 'a card after restart');
+      await cdp.waitFor('document.body.dataset.soundKind === "own"', 'the stored audio to decode');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      await pending;
+      const exited = new Promise((resolve) => restarted.once('exit', resolve));
+      await main.eval("setTimeout(() => nodDebug.click('Quit Nod'), 0); true");
+      main.close();
+      assert.equal(await Promise.race([exited, sleep(5000).then(() => 'timeout')]), 0);
+    });
+
     console.log(`\n${results.length} checks passed.`);
   } catch (err) {
     console.error(`\nFAILED: ${err.message}`);
@@ -998,6 +1114,7 @@ async function main() {
     main?.close();
     panel?.close();
     if (app.exitCode === null && app.signalCode === null) stopApp(app);
+    if (restarted && restarted.exitCode === null && restarted.signalCode === null) stopApp(restarted);
     await sleep(500);
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     fs.rmSync(agentHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

@@ -22,6 +22,7 @@ const {
 } = require('electron');
 
 const brand = require('../core/brand');
+const sounds = require('../core/sound');
 const { loadConfig, saveConfig, configPath, nodHome, POSITIONS, THEMES } = require('../core/config');
 const { NodServer } = require('../core/server');
 const { Controller, ARM_MS } = require('../core/controller');
@@ -86,6 +87,94 @@ let stoppedSince = null; // when Nod saw that you've stopped everything
 let unwatchStop = null;
 let opening = false;
 let stopping = false;
+let soundId = 0;
+const soundWaiters = new Map();
+let pickingSound = false;
+let soundQuiet = false; // only the debug test can set this
+
+function trySound(kind, bytes = null) {
+  if (!windowReady || !win || win.isDestroyed()) return Promise.resolve('unreadable');
+  const id = ++soundId;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      soundWaiters.delete(id);
+      resolve('unreadable');
+    }, 5000);
+    soundWaiters.set(id, (result) => {
+      clearTimeout(timer);
+      soundWaiters.delete(id);
+      resolve(result);
+    });
+    send('nod:try-sound', { id, kind, bytes, quiet: soundQuiet });
+  });
+}
+
+async function pickSound(file) {
+  if (pickingSound) return 'busy';
+  pickingSound = true;
+  const previous = sounds.readOwn();
+  let saved = false;
+  try {
+    const bytes = sounds.readPicked(file);
+    const result = await trySound('own', bytes);
+    if (result !== 'ok') return result;
+    sounds.saveOwn(bytes);
+    saved = true;
+    const name = path.basename(file).replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, 80) || 'Your sound';
+    config = saveConfig({ ...config, ui: { ...config.ui, sound: 'own', soundName: name } });
+    send('nod:own-sound', bytes);
+    pushState();
+    tray.refresh();
+    return 'ok';
+  } catch (err) {
+    if (saved) {
+      try {
+        if (previous) sounds.saveOwn(previous);
+        else fs.unlinkSync(sounds.ownPath());
+      } catch (restoreError) { log('could not restore sound', restoreError); }
+    }
+    log('could not choose sound', err);
+    return err.message === 'big' ? 'big' : 'unreadable';
+  } finally { pickingSound = false; }
+}
+
+async function chooseSound() {
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: 'Choose your sound',
+    properties: ['openFile'],
+    filters: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'ogg', 'flac', 'mp4'] }],
+  });
+  if (canceled || !filePaths[0]) return;
+  const result = await pickSound(filePaths[0]);
+  if (result === 'ok' || result === 'busy') return;
+  const messages = {
+    long: "That sound is too long. Pick one that's 3 seconds or shorter.",
+    silent: 'That file is silent.',
+    big: "That file is too big. Pick one under 2 MB.",
+    unreadable: "Nod can't open that file. Try a WAV or MP3.",
+  };
+  await dialog.showMessageBox({ type: 'info', message: messages[result], noLink: true });
+}
+
+function soundMenu() {
+  const choices = [['original', 'Original'], ['mmhm', 'Mm-hm?'],
+    ...(config.ui.soundName ? [['own', `Your sound (${config.ui.soundName.replaceAll('&', '&&')})`]] : []), ['off', 'Off']];
+  return [
+    ...choices.map(([kind, label]) => ({
+      label, type: 'radio', checked: config.ui.sound === kind,
+      click: () => {
+        try {
+          config = saveConfig({ ...config, ui: { ...config.ui, sound: kind } });
+          pushState();
+          tray.refresh();
+          if (kind !== 'off') trySound(kind).catch((err) => log(err));
+        } catch (err) { log('could not save sound choice', err); }
+      },
+    })),
+    { type: 'separator' },
+    { label: 'Choose your own…', click: () => chooseSound().catch((err) => log(err)) },
+  ];
+}
 
 // ---------- the card window ----------
 
@@ -268,6 +357,7 @@ function rendererSettings() {
   return {
     position: config.ui.position,
     sound: config.ui.sound,
+    soundQuiet: DEBUG && soundQuiet,
     shortcuts: {
       allow: shortcuts.allow ? keyLabel(config.ui.allowKey) : null,
       deny: shortcuts.deny ? keyLabel(config.ui.denyKey) : null,
@@ -294,10 +384,16 @@ function fromCard(event) {
 }
 
 function wireIpc() {
+  ipcMain.on('nod:sound-result', (event, value) => {
+    if (!fromCard(event) || !value || !Number.isSafeInteger(value.id)
+      || !['ok', 'long', 'silent', 'unreadable'].includes(value.result)) return;
+    soundWaiters.get(value.id)?.(value.result);
+  });
   ipcMain.on('nod:ready', (event) => {
     if (!fromCard(event)) return;
     windowReady = true;
     send('nod:visible', visible);
+    send('nod:own-sound', sounds.readOwn());
     pushState();
   });
   ipcMain.on('nod:size', (event, size) => {
@@ -598,7 +694,7 @@ function settingsMenu() {
       })),
     },
     { type: 'separator' },
-    { label: 'Sound', type: 'checkbox', checked: config.ui.sound, click: (item) => (setUi({ sound: item.checked }), pushState()) },
+    { label: 'Sound', submenu: soundMenu() },
     { label: 'Show what rules decide', type: 'checkbox', checked: config.ui.ruleToasts, click: (item) => setUi({ ruleToasts: item.checked }) },
     {
       label: `Shortcuts (${allowKey} allow, ${denyKey} deny)`,
@@ -801,6 +897,8 @@ function findItem(menu, label) {
 
 if (DEBUG) {
   global.nodDebug = {
+    pickSound,
+    quietSound: () => { soundQuiet = true; win.webContents.setAudioMuted(true); pushState(); },
     menu: () => outline(Menu.buildFromTemplate(trayMenu())),
     click: (label) => {
       const item = findItem(Menu.buildFromTemplate(trayMenu()), label);
@@ -819,6 +917,7 @@ if (DEBUG) {
     powerMonitor,
     shell,
     globalShortcut,
+    dialog,
   };
 }
 

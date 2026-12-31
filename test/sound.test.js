@@ -30,6 +30,11 @@ test('sound files are bounded and a failed save preserves the previous copy', (t
   fs.writeFileSync(file, Buffer.alloc(MAX_BYTES + 1));
   assert.throws(() => readPicked(file), /big/);
   saveOwn(Buffer.from('old'), home);
+  const rename = t.mock.method(fs, 'renameSync', () => { throw new Error('disk failure'); });
+  assert.throws(() => saveOwn(Buffer.from('new'), home), /disk failure/);
+  rename.mock.restore();
+  assert.deepEqual(readOwn(home), Buffer.from('old'));
+  assert.deepEqual(fs.readdirSync(path.dirname(ownPath(home))), ['own']);
   assert.throws(() => saveOwn(Buffer.alloc(MAX_BYTES + 1), home));
   assert.deepEqual(readOwn(home), Buffer.from('old'));
   fs.renameSync(ownPath(home), file);

@@ -580,6 +580,12 @@
   function applyState(state) {
     if (!state) return;
     settings = { ...settings, ...(state.settings || {}) };
+    if (settings.sound === 'off' && audio) {
+      playing++;
+      if (ownSource) { ownSource.stop(); ownSource = null; }
+      clearTimeout(pauseTimer);
+      audio.suspend().catch(() => {});
+    }
     document.body.classList.toggle('capture', Boolean(settings.capture));
     document.body.classList.toggle('from-top', String(settings.position).startsWith('top'));
     document.body.classList.toggle('centered', String(settings.position).endsWith('center'));
@@ -711,12 +717,16 @@
 
   async function loadOwn(bytes) {
     const version = ++ownVersion;
+    document.body.dataset.soundReady = 'no';
     ownBuffer = null;
-    if (!bytes) return;
     try {
-      const buffer = await decodeSound(bytes);
-      if (version === ownVersion) ownBuffer = buffer;
-    } catch { /* requests keep the original sound */ }
+      if (bytes) {
+        const buffer = await decodeSound(bytes);
+        if (version === ownVersion) ownBuffer = buffer;
+      }
+    } catch { /* requests keep the original sound */ } finally {
+      if (version === ownVersion) document.body.dataset.soundReady = 'yes';
+    }
   }
 
   // A running audio engine keeps using a little CPU even when it's silent, so it's woken for
@@ -724,6 +734,11 @@
   async function chime(kind, preview = null, buffer = null) {
     if (!preview && (settings.sound === 'off' || settings.sound === false)) return;
     try {
+      if (!preview && settings.soundQuiet) {
+        document.body.dataset.soundKind = kind === 'request'
+          ? settings.sound === 'own' && !ownBuffer ? 'original' : settings.sound : kind;
+        return;
+      }
       const version = ++playing;
       audio = audio || new AudioContext();
       clearTimeout(pauseTimer);
@@ -763,23 +778,25 @@
           osc.stop(start + at + length);
         }
       } else {
-      for (const [freq, at] of CHIMES[kind]) {
-        const osc = audio.createOscillator();
-        const gain = audio.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = freq;
-        gain.gain.setValueAtTime(0.0001, start + at);
-        gain.gain.exponentialRampToValueAtTime(0.07, start + at + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + at + 0.38);
-        osc.connect(gain).connect(audio.destination);
-        osc.start(start + at);
-        osc.stop(start + at + 0.4);
-      }
+        for (const [freq, at] of CHIMES[kind]) {
+          const osc = audio.createOscillator();
+          const gain = audio.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.0001, start + at);
+          gain.gain.exponentialRampToValueAtTime(0.07, start + at + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + at + 0.38);
+          osc.connect(gain).connect(audio.destination);
+          osc.start(start + at);
+          osc.stop(start + at + 0.4);
+        }
       }
       // The last note ends about 0.6 s in.
       pauseTimer = setTimeout(() => audio.suspend().catch(() => {}), (duration + 0.4) * 1000);
     } catch {
-      /* sound is optional */
+      if (kind === 'request' && (preview || settings.sound) !== 'original') {
+        chime('request', 'original');
+      }
     }
   }
 
