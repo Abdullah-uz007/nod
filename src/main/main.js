@@ -53,7 +53,7 @@ const POSITION_LABELS = {
   'bottom-center': 'Bottom center',
 };
 const THEME_LABELS = { system: 'Match system', dark: 'Dark', light: 'Light' };
-const FINISHED_AFTER = [null, 60, 300, 0]; // seconds of work, for the tray menu
+const FINISHED_AFTER = [null, 60, 300, 0]; // seconds of work, for Settings
 const AWAY_SEC = 10; // no mouse and no keys for this long: you may not be looking
 const OPENING_MS = 2000; // for the agent's app to come up
 
@@ -154,26 +154,6 @@ async function chooseSound() {
     unreadable: "Nod can't open that file. Try a WAV or MP3.",
   };
   await dialog.showMessageBox({ type: 'info', message: messages[result], noLink: true });
-}
-
-function soundMenu() {
-  const choices = [['original', 'Original'], ['mmhm', 'Mm-hm?'],
-    ...(config.ui.soundName ? [['own', `Your sound (${config.ui.soundName.replaceAll('&', '&&')})`]] : []), ['off', 'Off']];
-  return [
-    ...choices.map(([kind, label]) => ({
-      label, type: 'radio', checked: config.ui.sound === kind,
-      click: () => {
-        try {
-          config = saveConfig({ ...config, ui: { ...config.ui, sound: kind } });
-          pushState();
-          tray.refresh();
-          if (kind !== 'off') trySound(kind).catch((err) => log(err));
-        } catch (err) { log('could not save sound choice', err); }
-      },
-    })),
-    { type: 'separator' },
-    { label: 'Choose your own…', click: () => chooseSound().catch((err) => log(err)) },
-  ];
 }
 
 // ---------- the card window ----------
@@ -356,6 +336,8 @@ function setHistoryEnabled(on) {
 function rendererSettings() {
   return {
     position: config.ui.position,
+    volume: config.ui.volume,
+    accent: config.ui.accent,
     sound: config.ui.sound,
     soundQuiet: DEBUG && soundQuiet,
     shortcuts: {
@@ -384,6 +366,12 @@ function fromCard(event) {
 }
 
 function wireIpc() {
+  ipcMain.handle('nod:preferences', async (event, key, value) => {
+    if (!preferences || event.sender !== preferences.webContents ||
+        event.senderFrame !== preferences.webContents.mainFrame) throw new Error('Invalid settings window');
+    await changeSetting(key, value);
+    return settingsState();
+  });
   ipcMain.on('nod:sound-result', (event, value) => {
     if (!fromCard(event) || !value || !Number.isSafeInteger(value.id)
       || !['ok', 'long', 'silent', 'unreadable'].includes(value.result)) return;
@@ -511,8 +499,7 @@ function persist() {
 }
 
 function setUi(patch) {
-  config.ui = { ...config.ui, ...patch };
-  persist();
+  config = saveConfig({ ...config, ui: { ...config.ui, ...patch } });
 }
 
 function setPaused(paused) {
@@ -542,8 +529,8 @@ function setTheme(theme) {
 }
 
 function setShortcuts(on) {
-  if (!on) unregisterShortcuts();
   setUi({ shortcuts: on });
+  if (!on) unregisterShortcuts();
   updateShortcuts();
   pushState();
 }
@@ -655,67 +642,109 @@ function trayMenu() {
       () => after(agents.disconnectCodex()),
     ),
     { type: 'separator' },
-    { label: 'Settings', submenu: settingsMenu() },
+    { label: 'Settings', click: () => openSettings() },
     ...(brand.repoUrl ? [{ label: 'Source code', click: () => shell.openExternal(brand.repoUrl) }] : []),
     { type: 'separator' },
     { label: `Quit ${brand.name}${stopped ? ' (agents stay stopped)' : ''}`, click: () => app.quit() },
   ];
 }
 
-function settingsMenu() {
-  const allowKey = keyLabel(config.ui.allowKey);
-  const denyKey = keyLabel(config.ui.denyKey);
-  return [
-    {
-      label: 'Position',
-      submenu: POSITIONS.map((p) => ({
-        label: POSITION_LABELS[p],
-        type: 'radio',
-        checked: config.ui.position === p,
-        click: () => setPosition(p),
-      })),
+let preferences;
+const supportsLogin = app.isPackaged && process.platform !== 'linux';
+
+function openSettings(welcome = false) {
+  if (preferences) {
+    preferences.show();
+    preferences.focus();
+    return;
+  }
+  preferences = new BrowserWindow({
+    title: welcome ? 'Welcome to Nod' : 'Nod settings',
+    width: 760, height: 660, minWidth: 560, minHeight: 440,
+    autoHideMenuBar: true, show: false,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/settings.js'),
+      sandbox: true, contextIsolation: true, nodeIntegration: false,
     },
-    {
-      label: 'Appearance',
-      submenu: THEMES.map((t) => ({
-        label: THEME_LABELS[t],
-        type: 'radio',
-        checked: config.ui.theme === t,
-        click: () => setTheme(t),
-      })),
+  });
+  const window = preferences;
+  window.once('ready-to-show', () => { if (!window.isDestroyed()) window.show(); });
+  window.once('closed', () => { preferences = null; });
+  window.loadFile(path.join(__dirname, '../renderer/settings.html'), { hash: welcome ? 'welcome' : '' });
+}
+
+function settingsState() {
+  const ui = config.ui;
+  const status = agents.status(config);
+  return {
+    ui, version: app.getVersion(),
+    login: supportsLogin ? app.getLoginItemSettings().openAtLogin : null,
+    demo: !serverError && !ui.paused && !stoppedSince,
+    installed: status.installed, claude: status.claude, codex: status.codex,
+    keys: keyLabel(ui.allowKey) + ' allow, ' + keyLabel(ui.denyKey) + ' deny',
+    options: {
+      position: POSITION_LABELS,
+      theme: THEME_LABELS,
+      finishedAfterSec: [...new Set([...FINISHED_AFTER, ui.finishedAfterSec])].map((sec) => [
+        sec, sec === null ? 'Off' : sec ? 'After ' + span(sec * 1000) + ' of work' : 'Every time',
+      ]),
+      sound: { original: 'Original', mmhm: 'Mm-hm?',
+        ...(ui.soundName ? { own: 'Your sound (' + ui.soundName + ')' } : {}), off: 'Off' },
     },
-    {
-      label: 'Finished card',
-      submenu: [...new Set([...FINISHED_AFTER, config.ui.finishedAfterSec])].map((sec) => ({
-        label: sec === null ? 'Off' : sec ? `After ${span(sec * 1000)} of work` : 'Every time',
-        type: 'radio',
-        checked: config.ui.finishedAfterSec === sec,
-        click: () => setFinishedAfter(sec),
-      })),
-    },
-    { type: 'separator' },
-    { label: 'Sound', submenu: soundMenu() },
-    { label: 'Show what rules decide', type: 'checkbox', checked: config.ui.ruleToasts, click: (item) => setUi({ ruleToasts: item.checked }) },
-    {
-      label: `Shortcuts (${allowKey} allow, ${denyKey} deny)`,
-      type: 'checkbox',
-      checked: config.ui.shortcuts,
-      click: (item) => setShortcuts(item.checked),
-    },
-    ...(app.isPackaged && process.platform !== 'linux'
-      ? [
-          {
-            label: 'Open at login',
-            type: 'checkbox',
-            checked: app.getLoginItemSettings().openAtLogin,
-            click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }),
-          },
-        ]
-      : []),
-    { type: 'separator' },
-    { label: 'Show settings file', click: () => shell.showItemInFolder(configPath()) },
-    { label: `${brand.name} ${app.getVersion()}`, enabled: false },
-  ];
+  };
+}
+
+async function changeSetting(key, value) {
+  switch (key) {
+    case 'read': return;
+    case 'position':
+      if (POSITIONS.includes(value)) setPosition(value);
+      break;
+    case 'theme':
+      if (THEMES.includes(value)) setTheme(value);
+      break;
+    case 'finishedAfterSec':
+      if (FINISHED_AFTER.includes(value)) setFinishedAfter(value);
+      break;
+    case 'shortcuts':
+      if (typeof value === 'boolean') setShortcuts(value);
+      break;
+    case 'ruleToasts':
+      if (typeof value === 'boolean') setUi({ ruleToasts: value });
+      break;
+    case 'login':
+      if (supportsLogin && typeof value === 'boolean') app.setLoginItemSettings({ openAtLogin: value });
+      break;
+    case 'volume':
+      if (Number.isInteger(value) && value >= 0 && value <= 100) setUi({ volume: value });
+      break;
+    case 'accent':
+      if (value === null || (typeof value === 'string' && /^#[a-f0-9]{6}$/i.test(value))) setUi({ accent: value });
+      break;
+    case 'sound':
+      if (!['original', 'mmhm', 'off'].includes(value) && !(value === 'own' && config.ui.soundName)) return;
+      setUi({ sound: value });
+      pushState();
+      if (value !== 'off') await trySound(value);
+      break;
+    case 'preview':
+      if (config.ui.sound !== 'off' && await trySound(config.ui.sound) !== 'ok') throw new Error('Preview failed');
+      break;
+    case 'choose': await chooseSound(); break;
+    case 'file': shell.showItemInFolder(configPath()); break;
+    case 'demo':
+      if (!serverError && !config.ui.paused && !stoppedSince) showDemo();
+      break;
+    case 'connect': {
+      const status = agents.status(config);
+      if (value === 'claude' && status.installed.claude) await agents.connectClaude(config);
+      if (value === 'codex' && status.installed.codex) await agents.connectCodex();
+      break;
+    }
+    default: return;
+  }
+  pushState();
+  tray.refresh();
 }
 
 // ---------- startup ----------
@@ -761,33 +790,6 @@ async function explainPortInUse() {
   agents.bringForward();
   dialog.showMessageBox({ type: 'warning', title: brand.name, message: `${brand.name} can't listen for requests`, detail, noLink: true });
   return `Port ${config.port} is busy`;
-}
-
-async function welcome() {
-  agents.bringForward();
-  const found = agents.status(config).installed;
-  const place = IS_MAC ? 'menu bar' : 'system tray';
-  const options = [
-    ...(found.claude ? [{ label: 'Connect Claude Code', run: () => agents.connectClaude(config) }] : []),
-    ...(found.codex ? [{ label: 'Connect Codex', run: () => agents.connectCodex() }] : []),
-    { label: 'Show a demo', run: async () => showDemo() },
-    { label: 'Later', run: async () => {} },
-  ];
-  const { response } = await dialog.showMessageBox({
-    type: 'info',
-    title: `Welcome to ${brand.name}`,
-    message: `${brand.name} is running in your ${place}`,
-    detail:
-      'When Claude Code or Codex needs your permission, a card pops up on whatever screen you are working on. ' +
-      'Allow or deny it there, without switching windows. If Claude asks you to choose something, you answer on the card too.\n\n' +
-      `Connect an agent to start. You can do this any time from the ${place} icon.`,
-    buttons: options.map((o) => o.label),
-    defaultId: 0,
-    cancelId: options.length - 1,
-    noLink: true,
-  });
-  await options[response].run();
-  tray.refresh();
 }
 
 async function start() {
@@ -871,7 +873,7 @@ async function start() {
   screen.on('display-removed', () => visible && placeWindow(screen.getDisplayNearestPoint(screen.getCursorScreenPoint())));
 
   if (process.argv.includes('--demo')) showDemo();
-  else if (firstRun && !serverError) welcome().catch((err) => log(err));
+  else if (firstRun && !serverError) openSettings(true);
 }
 
 // With NOD_DEBUG set, the end-to-end test builds and clicks the real tray menu through the
@@ -898,6 +900,8 @@ function findItem(menu, label) {
 if (DEBUG) {
   global.nodDebug = {
     pickSound,
+    settingsState,
+    changeSetting,
     quietSound: () => { soundQuiet = true; win.webContents.setAudioMuted(true); pushState(); },
     menu: () => outline(Menu.buildFromTemplate(trayMenu())),
     click: (label) => {

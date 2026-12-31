@@ -1,3 +1,5 @@
+@import url('accent.css');
+
 /* Nod card. Dark by default, light when the system (or the tray) says so. */
 
 :root {
@@ -194,23 +196,6 @@ body {
   background: linear-gradient(90deg, transparent, var(--sheen), transparent);
   opacity: 0.6;
   pointer-events: none;
-}
-
-@media (forced-colors: none) {
-  :root.custom {
-    --primary: oklch(from var(--accent) 0.82 min(c, 0.13) h);
-    --primary-hover: color-mix(in srgb, var(--primary), white 18%);
-    --on-primary: #111321;
-    --focus: var(--primary);
-  }
-}
-
-@media (prefers-color-scheme: light) and (forced-colors: none) {
-  :root.custom {
-    --primary: oklch(from var(--accent) 0.46 min(c, 0.15) h);
-    --primary-hover: color-mix(in srgb, var(--primary), black 12%);
-    --on-primary: white;
-  }
 }
 
 .card.entering {

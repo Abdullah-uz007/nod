@@ -117,7 +117,7 @@ class Cdp {
 
   async eval(expression) {
     const { result, exceptionDetails } = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (exceptionDetails) throw new Error(exceptionDetails.text);
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
     return result.value;
   }
 
@@ -401,9 +401,7 @@ async function main() {
       const active = async (count, when) => {
         for (const until = Date.now() + 2000; (await main.eval('nodDebug.keys.length')) !== count; await sleep(30)) assert.ok(Date.now() < until, `${count} shortcuts ${when}`);
       };
-      const settings = (await main.eval('nodDebug.menu()')).find((m) => m.label === 'Settings').submenu;
-      const shortcuts = settings.find((m) => m.label.startsWith('Shortcuts')).label;
-      await main.eval(`nodDebug.click(${JSON.stringify(shortcuts)})`);
+      await main.eval("nodDebug.changeSetting('shortcuts', true)");
       const first = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-bash'].payload });
       await cdp.waitFor(topCard('.btn-note'), 'the card');
       await active(2, 'while a card waits');
@@ -429,7 +427,7 @@ async function main() {
       await cdp.eval(`${topCard('.link-defer')}.click()`);
       await second;
       await active(0, 'without a card');
-      await main.eval(`nodDebug.click(${JSON.stringify(shortcuts)})`);
+      await main.eval("nodDebug.changeSetting('shortcuts', false)");
     });
 
     await step('If the agent hangs up, the card goes away', async () => {
@@ -571,38 +569,51 @@ async function main() {
       assert.equal(await cdp.eval(`Boolean(document.querySelector('.card'))`), false);
     });
 
-    await step('The tray menu builds, with every setting in it', async () => {
+    await step('Settings opens from the tray and saves card, setup and sound preferences', async () => {
       const menu = await main.eval('nodDebug.menu()');
       const labels = menu.map((m) => m.label);
       for (const label of ['Stop everything', 'Pause cards', 'History & rules…', 'Show a demo', 'Settings', 'Quit Nod']) {
         assert.ok(labels.includes(label), `missing "${label}"`);
       }
       assert.ok(labels.some((l) => /Claude Code/.test(l)) && labels.some((l) => /Codex/.test(l)), 'agent items');
-      const settings = menu.find((m) => m.label === 'Settings').submenu;
-      for (const label of ['Position', 'Appearance', 'Finished card', 'Sound', 'Show settings file']) {
-        assert.ok(settings.some((m) => m.label === label), `missing "${label}" in Settings`);
-      }
-      const position = settings.find((m) => m.label === 'Position').submenu;
-      assert.deepEqual(position.filter((p) => p.checked).map((p) => p.label), ['Bottom right']);
-      const finished = settings.find((m) => m.label === 'Finished card').submenu;
-      assert.deepEqual(finished.map((f) => f.label), ['Off', 'After 1 min of work', 'After 5 min of work', 'Every time']);
-      assert.deepEqual(finished.filter((f) => f.checked).map((f) => f.label), ['After 1 min of work']);
-      // macOS labels shortcuts with symbols (⌥⌘Y), Windows and Linux spell them out (Ctrl+Alt+Y).
-      const allowLabel = process.platform === 'darwin' ? /⌥⌘Y allow/ : /Alt\+Y allow/;
-      assert.match(settings.find((m) => m.label.startsWith('Shortcuts')).label, allowLabel);
+      assert.ok(!menu.find((m) => m.label === 'Settings').submenu);
+      await main.eval("nodDebug.click('Settings')");
+      const prefs = await Cdp.connect(debugPort, (t) => t.type === 'page' && t.url.includes('settings.html'));
+      await prefs.waitFor("document.querySelector('#position')?.value === 'bottom-right'", 'settings to load');
+      assert.deepEqual(await prefs.eval("[...document.querySelector('#finishedAfterSec').options].map(o => o.text)"),
+        ['Off', 'After 1 min of work', 'After 5 min of work', 'Every time']);
+      assert.equal(await prefs.eval("document.querySelector('#finishedAfterSec').value"), '60');
+      assert.match(await prefs.eval("document.querySelector('#keys').textContent"), /Y allow/);
+      await prefs.eval("document.querySelector('[data-page=welcome]').click(); pending");
+      await prefs.eval("document.querySelector('#next').click()");
+      assert.ok(await prefs.eval("!document.querySelector('#demoStep').hidden"));
+      await prefs.eval("document.querySelector('#finish').click()");
+      assert.ok(await prefs.eval("!document.querySelector('#cards').hidden"));
+      await prefs.eval("$('accent').value = '#459f76'; $('accent').onchange(); pending");
+      await cdp.waitFor("document.documentElement.classList.contains('custom')", 'custom color');
+      await prefs.eval("document.querySelector('[data-page=sound]').click(); pending");
+      assert.ok(await prefs.eval("$('preview').disabled"));
+      await prefs.eval("$('volume').value = 37; $('volume').onchange(); pending");
+      assert.equal(await main.eval('nodDebug.settingsState().ui.volume'), 37);
+      await prefs.eval("$('soundChoice').value = 'mmhm'; $('soundChoice').onchange(); pending");
+      await prefs.eval("$('preview').click(); pending");
+      assert.equal(await prefs.eval("$('status').textContent"), 'Preview played');
+      await prefs.eval("$('soundChoice').value = 'off'; $('soundChoice').onchange(); pending");
+      await prefs.eval('setTimeout(() => window.close(), 20); true');
+      prefs.close();
     });
 
     await step('Changing the position moves the card', async () => {
       const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-write'].payload });
       await cdp.waitFor(topCard('.btn-deny'), 'the card');
       const bottom = await cdp.eval('window.screenY');
-      assert.ok(await main.eval("nodDebug.click('Top center')"));
+      await main.eval("nodDebug.changeSetting('position', 'top-center')");
       await cdp.waitFor(`window.screenY < ${bottom} - 100`, 'the window to move up');
       const { x, w, sw } = await cdp.eval('({ x: window.screenX, w: window.outerWidth, sw: screen.availWidth })');
       assert.ok(Math.abs(x + w / 2 - sw / 2) < 40, `centered (x=${x}, w=${w}, screen=${sw})`);
       await cdp.eval(`${topCard('.btn-deny')}.click()`);
       await pending;
-      await main.eval("nodDebug.click('Bottom right')");
+      await main.eval("nodDebug.changeSetting('position', 'bottom-right')");
     });
 
     await step('Pause hands waiting requests back, and new ones go straight through', async () => {
@@ -769,14 +780,14 @@ async function main() {
       };
       await finish({ minutes: 0.5 });
       await none('less than a minute');
-      assert.ok(await main.eval("nodDebug.click('Every time')"));
+      await main.eval("nodDebug.changeSetting('finishedAfterSec', 0)");
       await finish({ minutes: 0.5 });
       await cdp.waitFor(`${finishedCard('.title')}?.textContent === 'Finished in 30 s'`, 'the card');
-      assert.ok(await main.eval("nodDebug.click('Off')"));
+      await main.eval("nodDebug.changeSetting('finishedAfterSec', null)");
       await noCard();
       await finish();
       await none('switched off');
-      assert.ok(await main.eval("nodDebug.click('After 1 min of work')"));
+      await main.eval("nodDebug.changeSetting('finishedAfterSec', 60)");
       await finish();
       await cdp.waitFor(finishedCard(), 'the card');
       await main.eval("nodDebug.click('Pause cards')");
@@ -979,7 +990,7 @@ async function main() {
       await main.eval(`(() => {
         nodDebug.savedSoundDialog = nodDebug.dialog.showOpenDialog;
         nodDebug.dialog.showOpenDialog = () => new Promise((resolve) => { nodDebug.dismissSoundDialog = resolve; });
-        nodDebug.click('Choose your own…');
+        void nodDebug.changeSetting('choose');
       })()`);
       const duringDialog = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-write'].payload });
       await cdp.waitFor(topCard('.btn-deny'), 'a card while the picker waits');
@@ -990,13 +1001,12 @@ async function main() {
         nodDebug.dialog.showOpenDialog = nodDebug.savedSoundDialog;
       })()`);
       await cdp.waitFor('!document.querySelector(".card")', 'the picker test card to leave');
-      const menu = async () => (await main.eval('nodDebug.menu()'))
-        .find((m) => m.label === 'Settings').submenu.find((m) => m.label === 'Sound').submenu;
-      assert.deepEqual((await menu()).filter((m) => m.type !== 'separator').map((m) => m.label),
-        ['Original', 'Mm-hm?', 'Off', 'Choose your own…']);
-      assert.equal((await menu()).find((m) => m.checked).label, 'Off', 'old false stays off');
-      await main.eval("nodDebug.click('Mm-hm?')");
-      assert.equal((await menu()).find((m) => m.checked).label, 'Mm-hm?');
+      const sound = () => main.eval('nodDebug.settingsState().ui.sound');
+      assert.deepEqual(await main.eval('Object.values(nodDebug.settingsState().options.sound)'),
+        ['Original', 'Mm-hm?', 'Off']);
+      assert.equal(await sound(), 'off');
+      await main.eval("nodDebug.changeSetting('sound', 'mmhm')");
+      assert.equal(await sound(), 'mmhm');
       // This WAV is generated here. No third-party recording is used by tests.
       const wav = (seconds, silent = false) => {
         const rate = 8000;
@@ -1016,13 +1026,13 @@ async function main() {
       fs.writeFileSync(picked, wav(0.2));
       assert.equal(await choose(), 'ok');
       const saved = fs.readFileSync(path.join(home, 'sound', 'own'));
-      assert.equal((await menu()).find((m) => m.checked).label, 'Your sound (sample.wav)');
+      assert.equal(await sound(), 'own');
       for (const [bytes, expected] of [[wav(3.2), 'long'], [wav(0.2, true), 'silent'],
         [Buffer.from('broken'), 'unreadable'], [Buffer.alloc(2 * 1024 * 1024 + 1), 'big']]) {
         fs.writeFileSync(picked, bytes);
         assert.equal(await choose(), expected);
         assert.deepEqual(fs.readFileSync(path.join(home, 'sound', 'own')), saved);
-        assert.equal((await menu()).find((m) => m.checked).label, 'Your sound (sample.wav)');
+        assert.equal(await sound(), 'own');
       }
       // Reloading the card must decode the stored copy without any relaxed page policy.
       const reloadSoundCard = async () => {
@@ -1031,7 +1041,7 @@ async function main() {
         const until = Date.now() + 5000;
         while (Date.now() < until) {
           try {
-            if (await cdp.eval('!window.beforeSoundReload && document.body.dataset.soundReady === "yes"')) return;
+            if (await cdp.eval('!window.beforeSoundReload && document.body?.dataset.soundReady === "yes"')) return;
           } catch { /* the previous context is going away */ }
           await sleep(50);
         }
@@ -1089,10 +1099,12 @@ async function main() {
       cdp = await Cdp.connect(debugPort);
       main = await Cdp.connect(inspectPort, (t) => t.type === 'node');
       await main.eval('nodDebug.quietSound()');
-      await cdp.waitFor('document.body.dataset.soundReady === "yes"', 'the stored sound after restart');
-      const menu = await main.eval('nodDebug.menu()');
-      const sound = menu.find((m) => m.label === 'Settings').submenu.find((m) => m.label === 'Sound').submenu;
-      assert.equal(sound.find((m) => m.checked).label, 'Your sound (sample.wav)');
+      await cdp.waitFor('document.body?.dataset.soundReady === "yes"', 'the stored sound after restart');
+      const saved = await main.eval('nodDebug.settingsState().ui');
+      assert.equal(saved.sound, 'own');
+      assert.equal(saved.soundName, 'sample.wav');
+      assert.equal(saved.volume, 37);
+      assert.equal(saved.accent, '#459f76');
       const pending = request(port, token, { route: '/v1/hooks/claude', body: demos['claude-write'].payload });
       await cdp.waitFor(topCard('.btn-deny'), 'a card after restart');
       await cdp.waitFor('document.body.dataset.soundKind === "own"', 'the stored audio to decode');
