@@ -7,6 +7,7 @@
   <title>Nod settings</title>
   <link rel="stylesheet" href="settings.css">
   <script defer src="settings.js"></script>
+  <script defer src="insights.js"></script>
 </head>
 <body>
   <nav aria-label="Settings">
@@ -14,7 +15,9 @@
     <button data-page="cards">Cards</button>
     <button data-page="sound">Sound</button>
     <button data-page="general">General</button>
+    <button data-page="insights">Insights</button>
     <button data-page="welcome">Setup guide</button>
+    <button data-page="about">About Nod</button>
     <small id="version"></small>
   </nav>
   <main>
@@ -55,6 +58,56 @@
         <label hidden>Open at login<input id="login" type="checkbox"></label>
       </div>
       <button id="file">Show settings file</button>
+    </section>
+    <section id="about" hidden>
+      <div class="identity">
+        <img src="../../assets/icon.png" alt="" width="80" height="80">
+        <h1>Nod</h1>
+        <strong>Your agents ask. You decide.</strong>
+      </div>
+      <h2>Why I built Nod</h2>
+      <p>“Can I run the tests?” I kept missing that question while I was working in another window.
+        I built Nod so the question comes to me, with the command right there to read.</p>
+      <div class="group">
+        <div class="row"><span>Abdullah Uzair<small>Creator and maintainer</small></span>
+          <button id="creator">GitHub profile ↗</button></div>
+        <div class="row">MIT license<button id="repository">Source code ↗</button></div>
+      </div>
+    </section>
+    <section id="insights" hidden>
+      <div class="row insight-head">
+        <h1>Insights</h1>
+        <select id="month" aria-label="Activity month"></select>
+      </div>
+      <p id="privacy"></p>
+      <div id="empty" hidden>
+        <h2>No requests this month</h2>
+        <p id="empty-detail"></p>
+      </div>
+      <div id="stats" hidden>
+        <div class="monthly">
+          <span>Requests</span>
+          <strong id="requests"></strong>
+          <div id="days" aria-hidden="true"></div>
+          <small id="peak"></small>
+        </div>
+        <div class="group breakdown">
+          <div><strong id="answered"></strong>Answered by you</div>
+          <div><strong id="denied"></strong>Denied by you</div>
+          <div><strong id="blocked"></strong>Blocked by rules</div>
+          <div><strong id="allowed"></strong>Allowed by rules</div>
+        </div>
+        <div class="row"><span id="agents"></span><button class="primary" id="wrap">Nod Wrapped →</button></div>
+        <p id="wait"></p>
+      </div>
+      <div id="recap" hidden>
+        <canvas width="1080" height="1350" role="img" id="poster"></canvas>
+        <div class="actions">
+          <button id="backStats">Back to Insights</button>
+          <button class="primary" id="saveRecap">Save PNG</button>
+        </div>
+        <small role="status" id="saveStatus"></small>
+      </div>
     </section>
     <section id="welcome" hidden>
       <h1>Welcome to Nod</h1>

@@ -24,6 +24,8 @@ body {
 }
 
 nav {
+  max-height: 100vh;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -109,3 +111,35 @@ article {
 
 article h2 { margin: 4px 0 14px; }
 article .actions { font-size: 12px; }
+
+.identity, .monthly, #empty {
+  padding: 22px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, var(--soft), var(--surface));
+  border: 1px solid var(--line);
+}
+
+.identity { text-align: center; padding: 32px 12px; }
+.identity h1 { margin: 6px 0; }
+.identity strong, .monthly strong { color: var(--primary); }
+.insight-head, #stats .row { justify-content: space-between; flex-wrap: wrap; }
+.insight-head h1 { margin: 0; }
+#insights { font-variant-numeric: tabular-nums; }
+#privacy, #wait { margin: 10px 0 14px; font-size: 13px; }
+.monthly strong { display: block; font-size: 40px; line-height: 1.1; }
+#days { display: flex; gap: 4px; align-items: flex-end; margin: 6px 0 10px; }
+#days span { flex: 1; background: var(--primary); border-radius: 4px; }
+#days .zero { opacity: 0.24; }
+.breakdown { margin: 14px 0; display: grid; grid-template-columns: 1fr 1fr; }
+.breakdown > div { font-size: 13px; color: var(--muted); padding: 10px 16px; }
+.breakdown > div:nth-child(2) { border-top: none; }
+.breakdown strong { font-size: 21px; display: block; color: light-dark(#202235, #f3f4fc); }
+#poster {
+  display: block;
+  width: min(100%, 360px, 61vh);
+  height: auto;
+  border-radius: 15px;
+  margin: 0 auto 14px;
+}
+#recap .actions { justify-content: center; }
+#saveStatus { text-align: center; margin-top: 8px; }

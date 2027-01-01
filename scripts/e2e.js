@@ -599,6 +599,28 @@ async function main() {
       await prefs.eval("$('preview').click(); pending");
       assert.equal(await prefs.eval("$('status').textContent"), 'Preview played');
       await prefs.eval("$('soundChoice').value = 'off'; $('soundChoice').onchange(); pending");
+      await prefs.eval("document.querySelector('[data-page=about]').click(); pending");
+      assert.ok(await prefs.eval("$('about').innerText.includes('Abdullah Uzair')"));
+      await prefs.eval("document.querySelector('[data-page=insights]').click(); pending");
+      await prefs.waitFor("!$('empty').hidden", 'demo history excluded');
+      const body = { ...demos['claude-write'].payload, cwd: home };
+      const sample = request(port, token, { route: '/v1/hooks/claude', body });
+      await cdp.waitFor(topCard('.btn-deny'), 'a request for Insights');
+      await cdp.eval(`${topCard('.btn-deny')}.click()`);
+      await sample;
+      await prefs.eval("document.querySelector('[data-page=insights]').click(); pending");
+      await prefs.waitFor("$('requests').textContent === '1'", 'one recorded request');
+      assert.equal(await prefs.eval("$('denied').textContent"), '1');
+      await prefs.eval("$('wrap').click()");
+      const recap = path.join(home, 'recap.png');
+      await main.eval(`(() => {
+        nodDebug.restoreSave = nodDebug.dialog.showSaveDialog;
+        nodDebug.dialog.showSaveDialog = async () => ({ canceled: false, filePath: ${JSON.stringify(recap)} });
+      })()`);
+      await prefs.eval("$('saveRecap').onclick()");
+      await main.eval('nodDebug.dialog.showSaveDialog = nodDebug.restoreSave; true');
+      const png = fs.readFileSync(recap);
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1080, 1350]);
       await prefs.eval('setTimeout(() => window.close(), 20); true');
       prefs.close();
     });
