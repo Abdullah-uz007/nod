@@ -71,19 +71,21 @@ That comes from PowerShell. Close it, open the Command Prompt instead (Windows k
 
 ## 2. Connect Claude Code
 
-Click these three buttons, and you're connected: **Connect Claude Code**, then **Connect**, then **OK**.
+In Nod's window, click these three buttons, and you're connected: **Connect** next to Claude Code, then **Connect** again, then **OK**.
 
-<img src="images/guide/connect.png" width="720" alt="Three small windows. Button 1 is Connect Claude Code, button 2 is Connect, button 3 is OK.">
+<img src="images/guide/connect.png" width="720" alt="Three windows. Button 1 is Connect next to Claude Code in the window Welcome to Nod, button 2 is Connect, button 3 is OK.">
 
 Nod adds its own entries to Claude Code's settings file and makes a backup first. Everything else in there stays as it is.
 
-**Clicked "Later"?** Click Nod's icon next to the clock, then **Connect Claude Code**.
+Nod's window now says **Connected** next to Claude Code. You can close it. Nod keeps running next to the clock.
+
+**Closed it too early?** Click Nod's icon next to the clock, then **Connect Claude Code**.
 
 <details>
 <summary><b>I use Codex</b></summary>
 <br>
 
-1. Click **Connect Codex** instead, or as well.
+1. Click **Connect** next to Codex instead, or as well.
 2. Codex doesn't run anything new until you've approved it. In the Codex app, open **Settings → Hooks** and approve Nod's hooks. In the terminal version, type `/hooks`.
 3. In the Codex app, choose **Approve for me** in the chat's permissions. With **Full access** Codex never asks, and with **Ask for approval** it blocks commands instead of asking.
 
@@ -145,7 +147,7 @@ To suggest a different approach, click **Note**, write your suggestion and choos
 <summary><b>Ctrl + Alt + Y types a letter instead</b></summary>
 <br>
 
-On many European keyboards, `Ctrl + Alt` is the same as `AltGr`. Click Nod's icon, then **Settings → Show settings file**, and open `config.json`. Change `allowKey` and `denyKey`, for example to `CommandOrControl+Shift+F9` and `CommandOrControl+Shift+F10`. Choose **Quit Nod**, then start Nod again.
+On many European keyboards, `Ctrl + Alt` is the same as `AltGr`. Click Nod's icon, then **Settings → General → Show settings file**, and open `config.json`. Change `allowKey` and `denyKey`, for example to `CommandOrControl+Shift+F9` and `CommandOrControl+Shift+F10`. Choose **Quit Nod**, then start Nod again.
 
 </details>
 
@@ -175,7 +177,7 @@ cd nod
 npm run dist
 ```
 
-Choose **Quit Nod** from the tray, open the installer in `dist` and start Nod. On Windows and Mac, choose **Settings → Open at login**.
+Choose **Quit Nod** from the tray, open the installer in `dist` and start Nod. On Windows and Mac, choose **Settings → General → Open at login**.
 
 The installer isn't signed, so your computer asks once whether you trust it:
 
