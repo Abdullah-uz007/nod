@@ -421,6 +421,16 @@ Open **Settings** from Nod's tray icon. Changes save automatically.
 - **General** includes keyboard shortcuts, rule notifications and startup where supported. Manage history in **History & rules**.
 - **Setup guide** opens automatically on first run. Choose an installed agent, confirm the connection and try a demo. You can skip connecting and return here later.
 
+### Your month with Nod
+
+Open **Settings → Insights** and choose a month to see activity from the history saved on this computer. The chart counts requests by the local day they ended. Hover over a day or focus the chart and use the arrow keys to inspect the count. The agent bar compares Claude Code and Codex. **Answered by you** includes denials and answers to questions. Rule decisions appear separately. Combined wait time adds up the time each request waited, including overlapping requests.
+
+Choose **Nod Wrapped** to preview a monthly recap, then **Save PNG** to keep a 1080 × 1350 image. The image includes daily activity, request and agent totals, your answer count and rule blocks. Commands, projects, file paths and notes stay out of the image. You decide where to share it.
+
+The built-in demo project and stop/resume switches are excluded. Turning off history pauses new records. Clearing or trimming history also removes those entries from Insights the next time you open it.
+
+**Settings → About Nod** tells the story behind the app and links to its creator and source code.
+
 ### Change the pop-up sound
 
 1. Open Nod’s tray menu and select **Settings → Sound**.

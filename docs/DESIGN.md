@@ -375,6 +375,12 @@ When a rule decides, a short card says so ("Blocked by your rule"), so nothing h
 
 Every request and its outcome is added to `~/.nod/history.jsonl` on your computer: when, which agent and project, what it asked, the risk level, and who answered it (you, a rule, the agent's own prompt, or the timeout), with the answers you chose and the note you wrote. Values that look like secrets are masked before they're written. Each entry stores the SHA-256 hash of the one before it, so editing or removing an entry outside Nod breaks the chain, and the window says so. Stopping everything and letting agents work again are entries too. Trimming the oldest entries is expected and doesn't break it. The history keeps the latest 5,000 entries, and you can export it as JSON or CSV, clear it, or turn it off. CSV cells that a spreadsheet would run as a formula are escaped, because agents choose that text.
 
+### Insights and monthly recaps
+
+The Settings main frame can request a monthly summary. The main process reads the retained history on demand and groups outcomes by local completion date. It excludes the two sample project paths and switch records. Direct decisions are delivered approvals, always-allow choices, denials and answers by the user. Wait time sums request durations, including simultaneous waits. The daily chart starts on the busiest day. A range input exposes the date and count to keyboard and screen reader users, with future days excluded. The only data returned for Insights is the enabled flag, calendar months and numeric counters.
+
+Nod Wrapped renders those counters to a local 1080 × 1350 canvas. Save PNG opens a native file chooser. The main process bounds the image size, decodes and re-encodes it and writes through a temporary file. No separate analytics store or network request is involved.
+
 ## Technology choices
 
 | Choice | Why | Trade-off |
@@ -390,7 +396,7 @@ Every request and its outcome is added to `~/.nod/history.jsonl` on your compute
 
 ## UX spec
 
-**Settings window.** The tray opens a single sandboxed window with Cards, Sound, General and Setup guide pages. Only its main frame can invoke the preferences handler. The main process validates changes and returns UI preferences and agent status without the server token. On first run the guide opens automatically. Connection buttons reuse the existing agent confirmation dialogs, and the demo is optional.
+**Settings window.** The tray opens a single sandboxed window with Cards, Sound, General, Insights, Setup guide and About Nod pages. Only its main frame can invoke the preferences handler. The main process validates changes and returns UI preferences and agent status without the server token. On first run the guide opens automatically. Connection buttons reuse the existing agent confirmation dialogs, and the demo is optional.
 
 **Personalization.** Volume defaults to 100 percent and scales the final Web Audio output for previews, clips and built-in chimes. The color picker stores a six-digit hex accent. The preview and card share light and dark contrast adjustments. Warning colors retain their meaning. A card enters from its configured edge over 360 ms and fades back over 220 ms. Reduced motion uses a fade.
 

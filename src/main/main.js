@@ -14,6 +14,7 @@ const {
   dialog,
   globalShortcut,
   ipcMain,
+  nativeImage,
   nativeTheme,
   powerMonitor,
   screen,
@@ -22,6 +23,7 @@ const {
 } = require('electron');
 
 const brand = require('../core/brand');
+const { summarizeMonths } = require('../core/insights');
 const sounds = require('../core/sound');
 const { loadConfig, saveConfig, configPath, nodHome, POSITIONS, THEMES } = require('../core/config');
 const { NodServer } = require('../core/server');
@@ -369,6 +371,10 @@ function wireIpc() {
   ipcMain.handle('nod:preferences', async (event, key, value) => {
     if (!preferences || event.sender !== preferences.webContents ||
         event.senderFrame !== preferences.webContents.mainFrame) throw new Error('Invalid settings window');
+    if (key === 'insights') return { enabled: history.enabled, months: summarizeMonths(history.readAll()) };
+    if (key === 'save-recap') return saveRecap(value);
+    if (key === 'creator') return shell.openExternal('https://github.com/Abdullah-uz007');
+    if (key === 'repository' && brand.repoUrl) return shell.openExternal(brand.repoUrl);
     await changeSetting(key, value);
     return settingsState();
   });
@@ -649,6 +655,34 @@ function trayMenu() {
   ];
 }
 
+// The settings page supplies the preview pixels. Only the native dialog can choose a destination.
+async function saveRecap(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 24 || bytes.length > 6 * 1024 * 1024) {
+    throw new Error('Invalid recap');
+  }
+  const png = Buffer.from(bytes);
+  if (png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(16) !== 1080 || png.readUInt32BE(20) !== 1350) {
+    throw new Error('Invalid recap size');
+  }
+  const image = nativeImage.createFromBuffer(png);
+  if (image.isEmpty()) throw new Error('Invalid image');
+  const { canceled, filePath } = await dialog.showSaveDialog(preferences, {
+    title: 'Save Nod Wrapped',
+    defaultPath: path.join(app.getPath('pictures'), 'Nod Wrapped.png'),
+    filters: [{ name: 'PNG image', extensions: ['png'] }],
+  });
+  if (canceled || !filePath) return false;
+  if (!/\.png$/i.test(filePath)) throw new Error('Choose a PNG file');
+  const temp = filePath + '.' + require('node:crypto').randomUUID() + '.tmp';
+  try {
+    await fs.promises.writeFile(temp, image.toPNG(), { flag: 'wx', mode: 0o600 });
+    await fs.promises.rename(temp, filePath);
+  } finally {
+    await fs.promises.unlink(temp).catch(() => {});
+  }
+  return true;
+}
+
 let preferences;
 const supportsLogin = app.isPackaged && process.platform !== 'linux';
 
@@ -660,7 +694,7 @@ function openSettings(welcome = false) {
   }
   preferences = new BrowserWindow({
     title: welcome ? 'Welcome to Nod' : 'Nod settings',
-    width: 760, height: 660, minWidth: 560, minHeight: 440,
+    width: 940, height: 740, minWidth: 560, minHeight: 440,
     autoHideMenuBar: true, show: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/settings.js'),

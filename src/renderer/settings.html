@@ -7,14 +7,30 @@
   <title>Nod settings</title>
   <link rel="stylesheet" href="settings.css">
   <script defer src="settings.js"></script>
+  <script defer src="insights.js"></script>
 </head>
 <body>
   <nav aria-label="Settings">
     <header><img src="../../assets/icon.png" width="34" height="34" alt="">Nod</header>
-    <button data-page="cards">Cards</button>
-    <button data-page="sound">Sound</button>
-    <button data-page="general">General</button>
-    <button data-page="welcome">Setup guide</button>
+    <button data-page="cards">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14M3 7h18v13H3zM7 11h6M7 15h3"/></svg>
+      Cards</button>
+    <button data-page="sound">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg>
+      Sound</button>
+    <button data-page="general">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z"/></svg>
+      General</button>
+    <hr>
+    <button data-page="insights">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20v-7m5 7V5m5 15V9m5 11V3"/></svg>
+      Insights</button>
+    <button data-page="welcome">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
+      Setup guide</button>
+    <button data-page="about">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.4"/></svg>
+      About Nod</button>
     <small id="version"></small>
   </nav>
   <main>
@@ -55,6 +71,79 @@
         <label hidden>Open at login<input id="login" type="checkbox"></label>
       </div>
       <button id="file">Show settings file</button>
+    </section>
+    <section id="about" hidden>
+      <div class="identity">
+        <img src="../../assets/icon.png" alt="" width="80" height="80">
+        <h1>Nod</h1>
+        <strong>Your agents ask. You decide.</strong>
+      </div>
+      <h2>Why I built Nod</h2>
+      <p>“Can I run the tests?” I kept missing that question while I was working in another window.
+        I built Nod so the question comes to me, with the command right there to read.</p>
+      <div class="group">
+        <div class="row"><span>Abdullah Uzair<small>Creator and maintainer</small></span>
+          <button id="creator">GitHub profile ↗</button></div>
+        <div class="row">MIT license<button id="repository">Source code ↗</button></div>
+      </div>
+    </section>
+    <section id="insights" hidden>
+      <div class="row insight-head">
+        <h1>Insights</h1>
+        <select id="month" aria-label="Activity month"></select>
+      </div>
+      <p id="privacy"></p>
+      <div id="empty" hidden>
+        <h2>No requests this month</h2>
+        <p id="empty-detail"></p>
+      </div>
+      <div id="stats" hidden>
+        <div class="monthly">
+          <div class="metrics">
+            <div>Requests<strong id="requests"></strong></div>
+            <div>Active days<strong id="active"></strong></div>
+            <div title="Concurrent requests are timed separately">Combined wait<strong id="wait"></strong></div>
+          </div>
+          <div class="row plot-title">
+            <h2>Daily requests</h2>
+            <output id="peak" for="cursor"></output>
+          </div>
+          <div class="plot">
+            <div id="scale" aria-hidden="true"></div>
+            <div id="days" aria-hidden="true"></div>
+            <input type="range" min="1" id="cursor" aria-label="Inspect daily requests">
+          </div>
+          <div id="dates" aria-hidden="true"></div>
+        </div>
+        <div class="breakdown">
+          <div>
+            <h2>Requests by agent</h2>
+            <div class="distribution" aria-hidden="true"><i id="share"></i></div>
+            <div class="stat"><span>Claude Code</span><strong id="claudeCount"></strong></div>
+            <div class="stat"><span>Codex</span><strong id="codexCount"></strong></div>
+          </div>
+          <div>
+            <h2>Decisions</h2>
+            <div class="stat">Answered by you<strong id="answered"></strong></div>
+            <div class="stat subset">Including denials<strong id="denied"></strong></div>
+            <div class="stat">Allowed by rules<strong id="allowed"></strong></div>
+            <div class="stat">Blocked by rules<strong id="blocked"></strong></div>
+          </div>
+        </div>
+        <button id="wrap">
+          <span class="mark" aria-hidden="true"></span>
+          <span>Nod Wrapped<small>Preview your monthly recap</small></span>
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
+      <div id="recap" hidden>
+        <canvas width="1080" height="1350" role="img" id="poster"></canvas>
+        <div class="actions">
+          <button id="backStats">Back to Insights</button>
+          <button class="primary" id="saveRecap">Save PNG</button>
+        </div>
+        <small role="status" id="saveStatus"></small>
+      </div>
     </section>
     <section id="welcome" hidden>
       <h1>Welcome to Nod</h1>
