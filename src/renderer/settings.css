@@ -59,7 +59,7 @@ h2 { font-size: 17px; margin: 20px 0 10px; }
 small, p { display: block; color: var(--muted); }
 p { margin: 12px 0 22px; }
 #version { margin: auto 12px 0; }
-#status { padding-top: 14px; }
+#status:not(:empty) { padding-top: 14px; }
 button, select, .actions span {
   font: inherit;
   font-weight: 550;
@@ -112,7 +112,7 @@ article {
 article h2 { margin: 4px 0 14px; }
 article .actions { font-size: 12px; }
 
-.identity, .monthly, #empty {
+.identity, #empty {
   padding: 22px;
   border-radius: 18px;
   background: linear-gradient(135deg, var(--soft), var(--surface));
@@ -121,19 +121,145 @@ article .actions { font-size: 12px; }
 
 .identity { text-align: center; padding: 32px 12px; }
 .identity h1 { margin: 6px 0; }
-.identity strong, .monthly strong { color: var(--primary); }
-.insight-head, #stats .row { justify-content: space-between; flex-wrap: wrap; }
-.insight-head h1 { margin: 0; }
-#insights { font-variant-numeric: tabular-nums; }
-#privacy, #wait { margin: 10px 0 14px; font-size: 13px; }
-.monthly strong { display: block; font-size: 40px; line-height: 1.1; }
-#days { display: flex; gap: 4px; align-items: flex-end; margin: 6px 0 10px; }
-#days span { flex: 1; background: var(--primary); border-radius: 4px; }
-#days .zero { opacity: 0.24; }
-.breakdown { margin: 14px 0; display: grid; grid-template-columns: 1fr 1fr; }
-.breakdown > div { font-size: 13px; color: var(--muted); padding: 10px 16px; }
-.breakdown > div:nth-child(2) { border-top: none; }
-.breakdown strong { font-size: 21px; display: block; color: light-dark(#202235, #f3f4fc); }
+.identity strong { color: var(--primary); }
+nav button { display: flex; align-items: center; gap: 11px; }
+nav svg {
+  width: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+nav hr { margin: 12px; border: 0; border-top: 1px solid var(--line); }
+nav button:not([aria-current]) { color: var(--muted); }
+nav button:hover { color: inherit; }
+
+main:has(#insights:not([hidden])) { padding-block: 24px 18px; }
+#insights {
+  max-width: 860px;
+  font-variant-numeric: tabular-nums;
+  --claude: light-dark(#c55b37, #f2a181);
+  --codex: light-dark(#595ac7, #9fa4ff);
+  --highlight: light-dark(#097565, #7ce5cc);
+}
+.insight-head, .plot-title { justify-content: space-between; flex-wrap: wrap; }
+.insight-head h1 { margin: 0; letter-spacing: -1px; }
+#privacy { font-size: 12px; margin: 3px 0 18px; }
+.monthly, .breakdown > div {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 3px 8px #10102305;
+}
+.monthly { padding: 21px 24px 15px; }
+.metrics { display: grid; grid-template-columns: 1fr 1fr 1.2fr; }
+.metrics div { font-size: 13px; color: var(--muted); }
+.metrics div + div { padding-left: 2.5vw; border-left: 1px solid var(--line); }
+.metrics strong {
+  display: block;
+  font-size: clamp(22px, 3.3vw, 34px);
+  color: light-dark(#191b32, #f7f7ff);
+  font-weight: 650;
+  letter-spacing: -1px;
+  line-height: 1.25;
+  margin-top: 4px;
+}
+#insights h2 { font-size: 15px; margin: 0; }
+.plot-title { margin: 18px 0; padding-top: 16px; border-top: 1px solid var(--line); }
+#peak { color: var(--highlight); width: auto; font-size: 12px; font-weight: 600; }
+.plot { height: 108px; position: relative; margin-left: 33px; }
+#scale {
+  position: absolute;
+  right: calc(100% + 10px);
+  inset-block: -8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+}
+#days, #dates {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: end;
+}
+#scale, #dates { font-size: 11px; color: var(--muted); }
+#dates { margin: 7px 0 0 33px; text-align: center; }
+#dates span { width: 100%; min-width: 0; }
+#days {
+  height: 100%;
+  background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 50%;
+  border-bottom: 1px solid var(--line);
+}
+#days span {
+  width: 64%;
+  justify-self: center;
+  border-radius: 4px 4px 1px 1px;
+  background: linear-gradient(var(--primary), color-mix(in srgb, var(--primary) 56%, var(--surface)));
+}
+#days .zero { opacity: .4; }
+#days .future { visibility: hidden; }
+#days .selected { background: var(--highlight); opacity: 1; }
+#cursor {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  min-width: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: crosshair;
+}
+.plot:has(:focus-visible) { outline: 2px solid var(--primary); outline-offset: 3px; }
+.breakdown { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 14px 0; }
+.breakdown > div { padding: 17px 20px; }
+.stat { display: flex; justify-content: space-between; gap: 6px; font-size: 13px; margin-top: 7px; }
+.stat.subset { margin: 2px 0 0 10px; font-size: 12px; color: var(--muted); }
+.stat strong { font-weight: 600; }
+.distribution { background: var(--codex); border-radius: 9px; overflow: hidden; margin: 20px 0; }
+.distribution i { display: block; background: var(--claude); height: 9px; }
+.stat span::before {
+  display: inline-block;
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 9px;
+  background: var(--codex);
+}
+.distribution + .stat span::before { background: var(--claude); }
+#wrap {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  border: none;
+  border-radius: 15px;
+  background: linear-gradient(112deg, #332958, #1a1a38 65%, #23304c);
+  color: white;
+  text-align: left;
+  padding: 13px 22px;
+}
+#wrap:hover { filter: brightness(1.16); }
+#wrap small { color: #cfcee9; font-weight: 400; font-size: 12px; }
+#wrap span:last-child { margin-left: auto; font-size: 23px; color: #94f1dc; }
+.mark {
+  width: 16px;
+  height: 31px;
+  margin: 0 15px 18px 5px;
+  border: solid #7365aa;
+  border-width: 0 4px 4px 0;
+  transform: translateY(-2px) rotate(45deg) scale(.88);
+  box-shadow: 4px 4px #332958, 8px 8px #bdb1ff, 12px 12px #332958, 16px 16px #8cebd2;
+}
+@media (max-width: 760px) {
+  nav { padding-inline: 7px; }
+  nav button { gap: 7px; padding-inline: 8px; }
+  .monthly, .breakdown > div { padding: 14px; }
+  .breakdown { grid-template-columns: 1fr; }
+  .metrics div { font-size: 12px; }
+}
 #poster {
   display: block;
   width: min(100%, 360px, 61vh);

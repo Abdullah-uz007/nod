@@ -423,7 +423,7 @@ Open **Settings** from Nod's tray icon. Changes save automatically.
 
 ### Your month with Nod
 
-Open **Settings → Insights** and choose a month to see activity from the history saved on this computer. The chart counts requests by the local day they ended. **Answered by you** includes denials and answers to questions. Rule decisions appear separately. Combined wait time adds up the time each request waited, including overlapping requests.
+Open **Settings → Insights** and choose a month to see activity from the history saved on this computer. The chart counts requests by the local day they ended. Hover over a day or focus the chart and use the arrow keys to inspect the count. The agent bar compares Claude Code and Codex. **Answered by you** includes denials and answers to questions. Rule decisions appear separately. Combined wait time adds up the time each request waited, including overlapping requests.
 
 Choose **Nod Wrapped** to preview a monthly recap, then **Save PNG** to keep a 1080 × 1350 image. The image includes daily activity, request and agent totals, your answer count and rule blocks. Commands, projects, file paths and notes stay out of the image. You decide where to share it.
 

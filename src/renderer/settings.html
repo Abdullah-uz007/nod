@@ -12,12 +12,25 @@
 <body>
   <nav aria-label="Settings">
     <header><img src="../../assets/icon.png" width="34" height="34" alt="">Nod</header>
-    <button data-page="cards">Cards</button>
-    <button data-page="sound">Sound</button>
-    <button data-page="general">General</button>
-    <button data-page="insights">Insights</button>
-    <button data-page="welcome">Setup guide</button>
-    <button data-page="about">About Nod</button>
+    <button data-page="cards">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14M3 7h18v13H3zM7 11h6M7 15h3"/></svg>
+      Cards</button>
+    <button data-page="sound">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg>
+      Sound</button>
+    <button data-page="general">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z"/></svg>
+      General</button>
+    <hr>
+    <button data-page="insights">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20v-7m5 7V5m5 15V9m5 11V3"/></svg>
+      Insights</button>
+    <button data-page="welcome">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
+      Setup guide</button>
+    <button data-page="about">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.4"/></svg>
+      About Nod</button>
     <small id="version"></small>
   </nav>
   <main>
@@ -86,19 +99,42 @@
       </div>
       <div id="stats" hidden>
         <div class="monthly">
-          <span>Requests</span>
-          <strong id="requests"></strong>
-          <div id="days" aria-hidden="true"></div>
-          <small id="peak"></small>
+          <div class="metrics">
+            <div>Requests<strong id="requests"></strong></div>
+            <div>Active days<strong id="active"></strong></div>
+            <div title="Concurrent requests are timed separately">Combined wait<strong id="wait"></strong></div>
+          </div>
+          <div class="row plot-title">
+            <h2>Daily requests</h2>
+            <output id="peak" for="cursor"></output>
+          </div>
+          <div class="plot">
+            <div id="scale" aria-hidden="true"></div>
+            <div id="days" aria-hidden="true"></div>
+            <input type="range" min="1" id="cursor" aria-label="Inspect daily requests">
+          </div>
+          <div id="dates" aria-hidden="true"></div>
         </div>
-        <div class="group breakdown">
-          <div><strong id="answered"></strong>Answered by you</div>
-          <div><strong id="denied"></strong>Denied by you</div>
-          <div><strong id="blocked"></strong>Blocked by rules</div>
-          <div><strong id="allowed"></strong>Allowed by rules</div>
+        <div class="breakdown">
+          <div>
+            <h2>Requests by agent</h2>
+            <div class="distribution" aria-hidden="true"><i id="share"></i></div>
+            <div class="stat"><span>Claude Code</span><strong id="claudeCount"></strong></div>
+            <div class="stat"><span>Codex</span><strong id="codexCount"></strong></div>
+          </div>
+          <div>
+            <h2>Decisions</h2>
+            <div class="stat">Answered by you<strong id="answered"></strong></div>
+            <div class="stat subset">Including denials<strong id="denied"></strong></div>
+            <div class="stat">Allowed by rules<strong id="allowed"></strong></div>
+            <div class="stat">Blocked by rules<strong id="blocked"></strong></div>
+          </div>
         </div>
-        <div class="row"><span id="agents"></span><button class="primary" id="wrap">Nod Wrapped →</button></div>
-        <p id="wait"></p>
+        <button id="wrap">
+          <span class="mark" aria-hidden="true"></span>
+          <span>Nod Wrapped<small>Preview your monthly recap</small></span>
+          <span aria-hidden="true">→</span>
+        </button>
       </div>
       <div id="recap" hidden>
         <canvas width="1080" height="1350" role="img" id="poster"></canvas>

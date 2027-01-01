@@ -694,7 +694,7 @@ function openSettings(welcome = false) {
   }
   preferences = new BrowserWindow({
     title: welcome ? 'Welcome to Nod' : 'Nod settings',
-    width: 760, height: 660, minWidth: 560, minHeight: 440,
+    width: 940, height: 740, minWidth: 560, minHeight: 440,
     autoHideMenuBar: true, show: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/settings.js'),

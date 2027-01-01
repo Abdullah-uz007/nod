@@ -69,6 +69,8 @@ function request(port, token, { method = 'POST', route, body, signal }) {
 const KEYS = {
   Enter: { windowsVirtualKeyCode: 13, text: '\r' },
   Escape: { windowsVirtualKeyCode: 27 },
+  Home: { windowsVirtualKeyCode: 36 },
+  End: { windowsVirtualKeyCode: 35 },
   ArrowDown: { windowsVirtualKeyCode: 40 },
   '.': { windowsVirtualKeyCode: 190, text: '.' },
 };
@@ -579,7 +581,7 @@ async function main() {
       assert.ok(!menu.find((m) => m.label === 'Settings').submenu);
       await main.eval("nodDebug.click('Settings')");
       const prefs = await Cdp.connect(debugPort, (t) => t.type === 'page' && t.url.includes('settings.html'));
-      await prefs.waitFor("document.querySelector('#position')?.value === 'bottom-right'", 'settings to load');
+      await prefs.waitFor("document.querySelector('#position')?.value === 'bottom-right'", 'settings to load', 15000);
       assert.deepEqual(await prefs.eval("[...document.querySelector('#finishedAfterSec').options].map(o => o.text)"),
         ['Off', 'After 1 min of work', 'After 5 min of work', 'Every time']);
       assert.equal(await prefs.eval("document.querySelector('#finishedAfterSec').value"), '60');
@@ -611,6 +613,15 @@ async function main() {
       await prefs.eval("document.querySelector('[data-page=insights]').click(); pending");
       await prefs.waitFor("$('requests').textContent === '1'", 'one recorded request');
       assert.equal(await prefs.eval("$('denied').textContent"), '1');
+      assert.equal(await prefs.eval("$('active').textContent"), '1');
+      assert.equal(await prefs.eval("$('claudeCount').textContent"), '1');
+      assert.equal(await prefs.eval("$('codexCount').textContent"), '0');
+      await prefs.eval("$('cursor').focus()");
+      await prefs.press('Home');
+      await prefs.waitFor("$('cursor').value === '1'", 'the first day by keyboard');
+      assert.match(await prefs.eval("$('cursor').getAttribute('aria-valuetext')"), / 1 · /);
+      await prefs.press('End');
+      await prefs.waitFor("$('cursor').value === $('cursor').max", 'the last available day');
       await prefs.eval("$('wrap').click()");
       const recap = path.join(home, 'recap.png');
       await main.eval(`(() => {

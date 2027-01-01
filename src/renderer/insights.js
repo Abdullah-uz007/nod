@@ -81,13 +81,73 @@
       ', Codex ' + summary.codex);
   }
 
+  function drawActivity({ month, daily }) {
+    const today = new Date();
+    const [year, number] = month.split('-').map(Number);
+    const current = today.getFullYear() === year && today.getMonth() + 1 === number;
+    const length = current ? today.getDate() : daily.length;
+    const max = Math.max(...daily);
+    const ceiling = Math.ceil(max / 2) * 2;
+    const label = monthLabel(month).slice(0, 3);
+    const cursor = $('cursor');
+    const days = $('days');
+    const dates = $('dates');
+    days.replaceChildren();
+    dates.replaceChildren();
+    $('scale').replaceChildren();
+    for (const level of [ceiling, ceiling / 2, 0]) {
+      const tick = document.createElement('span');
+      tick.textContent = level;
+      $('scale').append(tick);
+    }
+    daily.forEach((count, index) => {
+      const bar = document.createElement('span');
+      bar.style.height = count ? (100 * count / ceiling) + '%' : '2px';
+      if (!count) bar.className = 'zero';
+      if (index >= length) bar.className = 'future';
+      days.append(bar);
+      const tick = document.createElement('span');
+      if ((index % 7 === 0 && daily.length - index > 4) || index === daily.length - 1) {
+        tick.textContent = index + 1;
+      }
+      dates.append(tick);
+    });
+
+    const peak = daily.indexOf(max);
+    let selected = peak;
+    function highlight(index) {
+      days.children[selected].classList.remove('selected');
+      selected = index;
+      days.children[index].classList.add('selected');
+      cursor.value = index + 1;
+      const value = label + ' ' + (index + 1) + ' · ' + daily[index] + (daily[index] === 1 ? ' request' : ' requests');
+      $('peak').textContent = (daily[index] === max ? 'Peak · ' : '') + value;
+      cursor.setAttribute('aria-valuetext', value);
+    }
+    cursor.max = length;
+    cursor.style.width = (100 * length / daily.length) + '%';
+    cursor.oninput = () => highlight(cursor.valueAsNumber - 1);
+    cursor.onpointermove = (event) => {
+      const index = Math.floor(event.offsetX / cursor.clientWidth * length);
+      highlight(Math.max(0, Math.min(length - 1, index)));
+    };
+    cursor.onclick = event => {
+      if (event.detail) cursor.onpointermove(event);
+    };
+    cursor.onpointerleave = () => {
+      if (document.activeElement !== cursor) highlight(peak);
+    };
+    cursor.onblur = () => highlight(peak);
+    highlight(peak);
+  }
+
   function display() {
     const summary = months.find(item => item.month === $('month').value);
     if (!summary) return;
     $('stats').hidden = !summary.total || !$('recap').hidden;
     $('empty').hidden = Boolean(summary.total);
     $('saveStatus').textContent = '';
-    $('privacy').textContent = enabled ? 'Based on saved history on this device.' :
+    $('privacy').textContent = enabled ? 'Local history · Overlapping waits count separately.' :
       'History is off. Only previously saved activity appears here.';
     if (!summary.total) {
       $('recap').hidden = true;
@@ -100,20 +160,12 @@
     $('denied').textContent = summary.denied;
     $('blocked').textContent = summary.ruleBlocked;
     $('allowed').textContent = summary.ruleAllowed;
-    $('agents').textContent = 'Claude Code ' + summary.claude + '  ·  Codex ' + summary.codex;
-    $('wait').textContent = 'Combined wait time was ' + duration(summary.waitedMs) +
-      '. Requests waiting at the same time count separately.';
-    const max = Math.max(...summary.daily);
-    const active = summary.daily.filter(Boolean).length;
-    $('peak').textContent = active + (active === 1 ? ' active day' : ' active days') + '  ·  Daily high of ' + max;
-    $('days').replaceChildren();
-    summary.daily.forEach((count, i) => {
-      const bar = document.createElement('span');
-      bar.style.height = Math.max(3, count / max * 57) + 'px';
-      bar.title = 'Day ' + (i + 1) + ' · ' + count;
-      if (!count) bar.className = 'zero';
-      $('days').append(bar);
-    });
+    $('claudeCount').textContent = summary.claude;
+    $('codexCount').textContent = summary.codex;
+    $('share').style.width = (100 * summary.claude / summary.total) + '%';
+    $('wait').textContent = duration(summary.waitedMs);
+    $('active').textContent = summary.daily.filter(Boolean).length;
+    drawActivity(summary);
     if (!$('recap').hidden) draw(summary);
   }
 

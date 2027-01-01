@@ -377,7 +377,7 @@ Every request and its outcome is added to `~/.nod/history.jsonl` on your compute
 
 ### Insights and monthly recaps
 
-The Settings main frame can request a monthly summary. The main process reads the retained history on demand and groups outcomes by local completion date. It excludes the two sample project paths and switch records. Direct decisions are delivered approvals, always-allow choices, denials and answers by the user. Wait time sums request durations, including simultaneous waits. The only data returned for Insights is the enabled flag, calendar months and numeric counters.
+The Settings main frame can request a monthly summary. The main process reads the retained history on demand and groups outcomes by local completion date. It excludes the two sample project paths and switch records. Direct decisions are delivered approvals, always-allow choices, denials and answers by the user. Wait time sums request durations, including simultaneous waits. The daily chart starts on the busiest day. A range input exposes the date and count to keyboard and screen reader users, with future days excluded. The only data returned for Insights is the enabled flag, calendar months and numeric counters.
 
 Nod Wrapped renders those counters to a local 1080 × 1350 canvas. Save PNG opens a native file chooser. The main process bounds the image size, decodes and re-encodes it and writes through a temporary file. No separate analytics store or network request is involved.
 
