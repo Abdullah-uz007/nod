@@ -485,8 +485,13 @@
 
     const links = el('div', 'links');
     // An action the agent is holding has no prompt of its own to go back to.
-    if (card.held) links.append(el('span', 'link-note', `${card.agentName} is waiting. No answer means no.`));
-    else links.append(link('link-defer', 'back', `Answer in ${card.agentName}`, () => act('defer')));
+    if (card.held) {
+      links.classList.add('held-actions');
+      links.append(link('link-discuss', 'note', 'Discuss in Codex', () => note.discuss()));
+      links.append(el('span', 'link-note', 'This rule needs a decision here. Discuss opens a denial note.'));
+    } else {
+      links.append(link('link-defer', 'back', `Answer in ${card.agentName}`, () => act('defer')));
+    }
     if (asking && settings.shortcuts?.deny) links.firstChild.title = settings.shortcuts.deny;
     if (card.alwaysAllow) {
       const always = link('link-always', 'shield', card.alwaysAllow.label, () => act('always'));
