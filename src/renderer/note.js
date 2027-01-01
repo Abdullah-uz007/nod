@@ -14,7 +14,7 @@ window.NodNote = (() => {
    * @param {object} card
    * @param {HTMLElement} root
    * @param {object} app  What app.js shares: `el`, `button` and `deny(note)`.
-   * @returns {{ opener: HTMLElement, isOpen: () => boolean, open: () => void, onKey: (event: KeyboardEvent) => void }}
+   * @returns {{ opener: HTMLElement, isOpen: () => boolean, open: () => void, discuss: () => void, onKey: (event: KeyboardEvent) => void }}
    */
   function build(card, root, { el, button, deny }) {
     const opener = el('button', 'btn btn-note');
@@ -58,6 +58,14 @@ window.NodNote = (() => {
       focused.focus();
     }
 
+    function discuss() {
+      if (!field.value.trim()) {
+        field.value = 'Pause this action. Ask me in Codex chat how to proceed and wait for my reply.';
+        refresh();
+      }
+      open();
+    }
+
     function open() {
       show(true, field);
     }
@@ -79,7 +87,7 @@ window.NodNote = (() => {
       }
     }
 
-    return { opener, isOpen, open, onKey };
+    return { opener, isOpen, open, discuss, onKey };
   }
 
   return { build };

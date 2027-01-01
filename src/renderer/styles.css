@@ -1306,6 +1306,25 @@ button {
     color 140ms ease;
 }
 
+.card[data-agent="codex"] :is(.link-defer, .link-discuss) {
+  min-height: 34px;
+  margin: -4px 0;
+  padding: 7px 10px;
+  flex-shrink: 0;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  background: var(--chip);
+}
+
+.card[data-agent="codex"] :is(.link-defer, .link-discuss):hover {
+  background: var(--chip-hover);
+}
+
+.held-actions .link-note {
+  font-size: 11px;
+  line-height: 15px;
+}
+
 .link-note {
   color: var(--text-2);
   font-size: 12px;
