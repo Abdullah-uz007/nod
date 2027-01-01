@@ -287,6 +287,18 @@ async function main() {
       await cdp.waitFor(`document.body.classList.contains('is-hidden')`, 'the window to hide');
     });
 
+    await step('Answer in Codex hands the request back without a decision', async () => {
+      const pending = request(port, token, { route: '/v1/hooks/codex', body: codexShell('echo handoff') });
+      const button = topCard('.link-defer');
+      await cdp.waitFor(button, 'the Codex handoff button');
+      assert.equal(await cdp.eval(`${button}.textContent`), 'Answer in Codex');
+      await cdp.click(button);
+      const response = await pending;
+      assert.equal(response.status, 200);
+      assert.equal(response.body, '');
+      await cdp.waitFor("!document.querySelector('.card')", 'the Codex card to leave');
+    });
+
     await step('Codex force push: Deny sends a reason', async () => {
       const pending = request(port, token, { route: '/v1/hooks/codex', body: demos['codex-push'].payload });
       await cdp.waitFor(topCard('.btn-deny'), 'the card');
@@ -963,6 +975,21 @@ async function main() {
       assert.equal((await hook).answer.permissionDecisionReason, `${NOTE_LEAD}Open a pull request`);
     });
 
+    await step('Discuss in Codex drafts a note without approving a held action', async () => {
+      await cdp.waitFor("!document.querySelector('.card')", 'the prior card to leave');
+      const hook = startHook(hooks.codexCheck, beforeAction(codexShell('git push origin main'), 'default'));
+      await cdp.waitFor(topCard('.link-discuss'), 'the discussion button', 15000);
+      await cdp.eval(`${topCard('.link-discuss')}.click()`);
+      await writing();
+      const draft = await cdp.eval(`${topCard('.note textarea')}.value`);
+      assert.match(draft, /Ask me in Codex chat/);
+      await sleep(350);
+      await cdp.click(topCard('.btn-send'));
+      const { answer } = await hook;
+      assert.equal(answer.permissionDecision, 'deny');
+      assert.equal(answer.permissionDecisionReason, NOTE_LEAD + draft);
+    });
+
     await step('An allow rule answers simple commands, never chained ones', async () => {
       await main.eval("nodDebug.addRule({ action: 'allow', kind: 'shell', pattern: 'npm run lint*' })");
       const ok = await request(port, token, { route: '/v1/hooks/claude', body: claudeShell('npm run lint') });
@@ -1007,7 +1034,11 @@ async function main() {
       assert.match(answered, /^Which layout.* → One page \(Recommended\)\nWhich ways.* → Cards, PayPal, any money order\nWho .* → 10% of visitors$/);
       assert.equal(ruleButtons, 0, 'rules have nothing to do with questions');
       const notes = await panel.eval(`[...document.querySelectorAll('.said')].map((n) => n.textContent)`);
-      assert.deepEqual(notes, ['You said: Open a pull request', 'You said: Use pnpm, not any npm.\nAnd only in packages/web']);
+      assert.deepEqual(notes, [
+        'You said: Pause this action. Ask me in Codex chat how to proceed and wait for my reply.',
+        'You said: Open a pull request',
+        'You said: Use pnpm, not any npm.\nAnd only in packages/web',
+      ]);
       await panel.eval(`document.querySelector('#tab-rules').click()`);
       await panel.waitFor(`document.querySelectorAll('#rule-list .rule').length === 4`, 'the four rules');
       assert.deepEqual(await panel.eval(`[...document.querySelectorAll('#rule-list .chip')].map((n) => n.textContent)`), ['Never allow', 'Always ask', 'Always allow', 'Always allow']);

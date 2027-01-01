@@ -276,7 +276,7 @@ Some hooks also have a `statusMessage`, the text the agent shows while it waits.
 | Review answers and set rules | Tray → **History & rules…** |
 | See some sample cards | Tray → **Show a demo**. Nothing in it is real, so any answer is fine. |
 
-If you don't answer within 10 minutes, the agent takes the question back and asks you itself. The one exception is an action that Codex is holding because of an always-ask rule: without your yes, it doesn't run.
+If you don't answer within 10 minutes, the agent takes the question back and asks you itself. On an ordinary Codex request, click **Answer in Codex** to return the decision to Codex. When an always-ask rule holds a command before Codex can ask, use **Discuss in Codex** to open an editable note. Choose **Back** to keep deciding or **Deny with note** to stop the command and ask Codex to discuss it in chat. Any future attempt still follows your rules.
 
 Rules never answer Claude Code's questions, so they always come to you. Two things stay in Claude Code's own window: its plans, and the rare question the card can't show in full.
 
