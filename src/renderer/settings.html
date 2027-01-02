@@ -49,6 +49,8 @@
         <div class="row"><label for="accent">Accent color</label>
           <div class="actions"><button id="reset">Default</button><input type="color" id="accent"></div>
         </div>
+        <label><span>Nod Island<small>Keep a floating pill between requests</small></span><input id="island" type="checkbox"></label>
+        <label><span>Command Translator<small>Explain common commands on new cards</small></span><input id="translate" type="checkbox"></label>
         <label>Smart reminders<select id="reminders"></select></label>
         <label>Finished card<select id="finishedAfterSec"></select></label>
       </div>
@@ -57,8 +59,11 @@
       <h1>Sound</h1>
       <p>Choose what you hear when an agent asks for permission.</p>
       <div class="group">
+        <label><span>Focus mode<small>Quiet routine sounds and rule notifications</small></span><input id="focus" type="checkbox"></label>
         <label>Request sound<select id="soundChoice"></select></label>
         <div class="row"><button id="choose">Choose your own…</button><button class="primary" id="preview">▶ Preview</button></div>
+        <label>Claude Code<select id="claudeSound"></select></label>
+        <label>Codex<select id="codexSound"></select></label>
         <label>Volume<input id="volume" type="range" min="0" max="100"><output for="volume"></output></label>
       </div>
       <p>Choose a clip up to 3 seconds and 2 MB. Nod keeps a private copy on this computer.</p>
@@ -94,6 +99,10 @@
         <select id="month" aria-label="Activity month"></select>
       </div>
       <p id="privacy"></p>
+      <div id="weekly" hidden>
+        <div><h2>Nod Recap · Last 7 days</h2><span id="weekCounts"></span></div>
+        <div id="weekBars" role="img"></div>
+      </div>
       <div id="empty" hidden>
         <h2>No requests this month</h2>
         <p id="empty-detail"></p>

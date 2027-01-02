@@ -38,6 +38,7 @@ function render(state) {
   $('keys').textContent = state.keys;
   $('version').textContent = 'Nod ' + state.version;
   $('volume').value = ui.volume;
+  for (const id of ['focus', 'island', 'translate']) $(id).checked = ui[id];
   displayVolume();
   $('accent').value = ui.accent || '#5865ce';
   applyAccent(ui.accent);
@@ -82,7 +83,7 @@ for (const button of pages) {
     request('read');
   };
 }
-for (const id of ['theme', 'position', 'accent', 'reminders', 'volume', 'soundChoice', 'finishedAfterSec']) {
+for (const id of ['theme', 'position', 'accent', 'claudeSound', 'codexSound', 'reminders', 'volume', 'soundChoice', 'finishedAfterSec']) {
   $(id).onchange = () => {
     let value = $(id).value;
     if (id === 'volume') value = Number(value);
@@ -90,7 +91,7 @@ for (const id of ['theme', 'position', 'accent', 'reminders', 'volume', 'soundCh
     request(id === 'soundChoice' ? 'sound' : id, value);
   };
 }
-for (const id of ['shortcuts', 'ruleToasts', 'login']) {
+for (const id of ['focus', 'island', 'translate', 'shortcuts', 'ruleToasts', 'login']) {
   $(id).onchange = () => request(id, $(id).checked);
 }
 for (const id of ['choose', 'file', 'demo', 'preview']) {

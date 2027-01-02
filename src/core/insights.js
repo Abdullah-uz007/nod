@@ -43,4 +43,22 @@ function summarizeMonths(entries, now = Date.now()) {
   return [...months.values()].sort((a, b) => b.month.localeCompare(a.month));
 }
 
-module.exports = { summarizeMonths };
+// Local calendar days, including today. Midnight boundaries can be 23 or 25 hours apart.
+function summarizeWeek(entries, now = Date.now()) {
+  const today = new Date(now);
+  const days = Array.from({ length: 7 }, (_, index) =>
+    new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6 + index).getTime());
+  const week = { daily: Array(7).fill(0), allowed: 0, denied: 0, other: 0 };
+  for (const entry of entries) {
+    if (!['claude', 'codex'].includes(entry.agent) || demoFolders.has(entry.cwd)) continue;
+    if (!OUTCOMES.includes(entry.outcome) || ['stopped', 'resumed'].includes(entry.outcome)) continue;
+    if (!Number.isSafeInteger(entry.t) || entry.t < days[0] || entry.t > now) continue;
+    week.daily[days.findLastIndex(start => entry.t >= start)]++;
+    if (['allowed', 'always', 'rule-allowed'].includes(entry.outcome)) week.allowed++;
+    else if (['denied', 'rule-denied'].includes(entry.outcome)) week.denied++;
+    else week.other++;
+  }
+  return week;
+}
+
+module.exports = { summarizeMonths, summarizeWeek };

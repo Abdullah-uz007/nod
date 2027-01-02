@@ -417,6 +417,13 @@ It keeps the latest 5,000 entries.
 Open **Settings** from Nod's tray icon. Changes save automatically.
 
 - **Cards** shows a sample card. Choose a theme, position and accent color, or click **Default** to reset the accent. Nod adjusts the shade for contrast. Cards ease in and out, following your system's reduced motion preference.
+- **Nod Live** shows waiting requests and visible finished cards by agent in the tray tooltip.
+- **Nod Island** in Settings → Cards keeps a small floating button between requests. Click it for Settings.
+- **Command Translator** in Cards adds a plain-English explanation to new cards for recognized commands.
+  Always review the original command. Compound commands and unknown flags are left unexplained.
+- **Focus mode** in Settings → Sound quiets routine sounds and rule notifications. Requests still appear.
+  Choose separate request sounds for Claude Code and Codex. Global Off also silences warnings.
+- **Nod Recap** in Insights summarizes seven local calendar days of recorded activity, including rule decisions.
 - **Smart reminders** in Settings → Cards can highlight a waiting request after 30 seconds and chime at 2 minutes or at both 2 and 5 minutes. Off by default. Sound Off keeps highlights silent.
 - **Sound** includes a volume slider for all cards. Use **Preview** to hear the selected request sound at that volume.
 - **General** includes keyboard shortcuts, rule notifications and startup where supported. Manage history in **History & rules**.

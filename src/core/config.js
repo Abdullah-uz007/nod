@@ -40,6 +40,11 @@ function defaults(platform = process.platform) {
       theme: 'system',
       sound: 'original',
       soundName: null,
+      focus: false,
+      island: false,
+      translate: false,
+      claudeSound: 'default',
+      codexSound: 'default',
       reminders: 'off',
       volume: 100,
       accent: null,
@@ -69,6 +74,7 @@ function sanitize(raw, platform) {
   const timeout = Number.isInteger(cfg.hookTimeoutSec) && cfg.hookTimeoutSec >= 30 && cfg.hookTimeoutSec <= 86400
     ? cfg.hookTimeoutSec
     : base.hookTimeoutSec;
+  const agentSound = value => ['original', 'mmhm', 'off'].includes(value) ? value : 'default';
   const allowKey = isValidAccelerator(ui.allowKey) ? ui.allowKey : base.ui.allowKey;
   const denyKey =
     isValidAccelerator(ui.denyKey) && ui.denyKey.toLowerCase() !== allowKey.toLowerCase() ? ui.denyKey : base.ui.denyKey;
@@ -81,6 +87,11 @@ function sanitize(raw, platform) {
       theme: THEMES.includes(ui.theme) ? ui.theme : base.ui.theme,
       sound: ui.sound === false ? 'off' : ['original', 'mmhm', 'own', 'off'].includes(ui.sound)
         ? ui.sound : base.ui.sound,
+      focus: ui.focus === true,
+      island: ui.island === true,
+      translate: ui.translate === true,
+      claudeSound: agentSound(ui.claudeSound),
+      codexSound: agentSound(ui.codexSound),
       reminders: ['quiet', 'once', 'twice'].includes(ui.reminders) ? ui.reminders : 'off',
       volume: Number.isInteger(ui.volume) && ui.volume >= 0 && ui.volume <= 100 ? ui.volume : base.ui.volume,
       accent: typeof ui.accent === 'string' && /^#[a-f0-9]{6}$/i.test(ui.accent) ? ui.accent : null,

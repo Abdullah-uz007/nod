@@ -396,6 +396,18 @@ Nod Wrapped renders those counters to a local 1080 × 1350 canvas. Save PNG open
 
 ## UX spec
 
+**Attention settings.** Nod Live counts pending and visible finished cards in the tray tooltip.
+It does not infer whether an agent is running. When enabled, Island reuses the card window at its
+measured idle size and yields to cards, rule notices and the stop label. Its only action opens Settings.
+Focus mode suppresses routine chimes, audible reminders and rule notices. Warnings keep their chime
+unless muted globally. Per-agent request choices override the default clip but never global mute.
+The translator matches a small list of entire command strings locally. Explanations are display-only
+and never change the risk label, rules, decision, command or timeout.
+
+**Nod Recap.** Insights computes seven local calendar days ending today from the same history as
+monthly summaries. Allowed and denied include rules. Other covers remaining recorded outcomes.
+The settings window receives counts only. Demo folders and stop switches are excluded.
+
 **Smart reminders.** The renderer schedules only future reminders for the front request from its original receipt time. State changes cancel old timers. Finished cards, captures, expired requests and missed reminders after sleep stay quiet. The optional chime uses the normal volume and mute controls. No reminder changes a deadline or sends a decision.
 
 **Settings window.** The tray opens a single sandboxed window with Cards, Sound, General, Insights, Setup guide and About Nod pages. Only its main frame can invoke the preferences handler. The main process validates changes and returns UI preferences and agent status without the server token. On first run the guide opens automatically. Connection buttons reuse the existing agent confirmation dialogs, and the demo is optional.

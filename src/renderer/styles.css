@@ -1807,6 +1807,38 @@ body.from-top:has(.card, .toast) .stopped {
   }
 }
 
+#island:not([hidden]) {
+  display: flex;
+  align-self: center;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  width: max-content;
+  border-radius: 24px;
+  padding: 10px 17px;
+  background: var(--card);
+  color: var(--text);
+  font: 600 13px var(--font);
+  box-shadow: 0 3px 12px #0003;
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  cursor: pointer;
+}
+#island::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--focus);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus) 15%, transparent);
+}
+#island:hover { border-color: var(--focus); }
+.translation {
+  padding: 8px 12px;
+  font: 13px/1.45 var(--font);
+  border-left: 3px solid var(--focus);
+  background: color-mix(in srgb, var(--focus) 8%, transparent);
+}
+
 .card.reminding {
   outline: 2px solid var(--focus);
   outline-offset: -2px;

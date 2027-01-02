@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('nod', {
   shown(id) {
     ipcRenderer.send('nod:shown', String(id));
   },
+  settings() { ipcRenderer.send('nod:settings'); },
   reportSize({ width, height }) {
     ipcRenderer.send('nod:size', { width: Math.round(Number(width) || 0), height: Math.round(Number(height) || 0) });
   },
