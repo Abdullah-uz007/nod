@@ -182,7 +182,17 @@
       ...(answered ? [`${answered} answered`] : []),
       `${count((e) => e.by === 'rule')} decided by rules`,
     ];
-    $('#stats').textContent = all.length ? `${all.length} request${all.length === 1 ? '' : 's'}: ${counts.join(', ')}.` : '';
+    const stats = $('#stats');
+    stats.replaceChildren();
+    if (all.length) {
+      const total = all.length + (all.length === 1 ? ' request' : ' requests');
+      for (const label of [total, ...counts]) stats.append(el('span', 'stat', label));
+    }
+    const filtering = filter !== 'all' || Boolean(query);
+    $('#matches').hidden = !filtering && rows.length <= 500;
+    $('#reset-search').hidden = !filtering;
+    $('#match-count').textContent = rows.length > 500 ? 'Showing the latest 500 of ' + rows.length :
+      rows.length + (rows.length === 1 ? ' result' : ' results');
     const empty = $('#history-empty');
     empty.hidden = rows.length > 0;
     if (!state.history.length) {
@@ -190,7 +200,7 @@
         ? 'Nothing yet. When an agent asks for permission, the request and its answer appear here.'
         : 'History is off. Turn on "Keep history" to record requests and answers on this computer.';
     } else {
-      empty.textContent = 'Nothing matches.';
+      empty.textContent = 'No matches. Try another search or reset your filters.';
     }
     $('#keep').checked = state.historyEnabled;
 
@@ -199,7 +209,7 @@
     chain.hidden = !c.checked;
     chain.classList.toggle('broken', !c.ok);
     chain.textContent = c.ok
-      ? `Tamper check passed: each of the ${c.checked} entries is chained to the one before it, and none has changed.`
+      ? `Tamper check passed · ${c.checked} ${c.checked === 1 ? 'entry' : 'entries'} checked`
       : `The history was changed outside Nod: entry ${c.brokenAt} from the newest, or one next to it, was edited or removed.`;
   }
 
@@ -226,6 +236,13 @@
       renderHistory();
     });
   }
+
+  $('#reset-search').onclick = () => {
+    $('#search').value = '';
+    query = '';
+    $('[data-filter="all"]').click();
+    $('#search').focus();
+  };
 
   $('#search').addEventListener('input', (event) => {
     query = event.target.value.trim().toLowerCase();

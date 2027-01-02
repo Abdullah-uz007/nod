@@ -174,12 +174,17 @@
     $('weekly').hidden = !total;
     $('weekCounts').textContent = [total + ' total', allowed + ' allowed', denied + ' denied',
       other + ' other'].join(' · ');
+    const today = new Date();
+    const start = new Date(today);
+    start.setDate(start.getDate() - 6);
+    const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+    $('weekRange').textContent = format.formatRange(start, today);
     const peak = Math.max(1, ...daily);
     const labels = [];
     $('weekBars').replaceChildren(...daily.map((count, i) => {
       const bar = document.createElement('i');
-      const date = new Date();
-      date.setDate(date.getDate() - 6 + i);
+      const date = new Date(start);
+      date.setDate(start.getDate() + i);
       bar.title = date.toLocaleDateString(undefined, { weekday: 'short' }) + ' · ' + count;
       labels.push(bar.title);
       bar.style.height = Math.max(3, 36 * count / peak) + 'px';

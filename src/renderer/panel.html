@@ -16,7 +16,7 @@
         <span class="mark" id="mark" aria-hidden="true"></span>
         <div>
           <h1>History &amp; rules</h1>
-          <p class="sub">Everything your agents asked, who answered, and your rules for them.</p>
+          <p class="sub">Review past decisions and manage how Nod handles requests.</p>
         </div>
       </div>
       <nav class="tabs" role="tablist" aria-label="Sections">
@@ -44,9 +44,12 @@
             <span>Keep history</span>
           </label>
           <button type="button" id="export" class="btn">Export…</button>
-          <button type="button" id="clear" class="btn quiet">Clear…</button>
+          <button type="button" id="clear" class="btn quiet">Clear history…</button>
         </div>
-        <p id="stats" class="stats"></p>
+        <p id="stats" class="stats" aria-label="History totals"></p>
+        <div id="matches" hidden><span role="status" id="match-count"></span>
+          <button class="btn" id="reset-search" type="button">Reset filters</button>
+        </div>
         <p id="chain" class="chain" hidden></p>
         <ol id="history-list" class="list" aria-label="History"></ol>
         <div id="history-empty" class="empty" hidden></div>

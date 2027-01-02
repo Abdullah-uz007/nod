@@ -414,6 +414,9 @@ unless muted globally. The tray toggles Focus and updates open Settings. Explici
 The translator matches a small list of entire command strings locally. Explanations are display-only
 and never change the risk label, rules, decision, command or timeout.
 
+**History filters.** Totals describe the full local history. The separate search result count
+describes matching entries and notes when the list is capped at 500. Reset filters never writes history.
+
 **Nod Recap.** Insights computes seven local calendar days ending today from the same history as
 monthly summaries. Allowed and denied include rules. Other covers remaining recorded outcomes.
 The settings window receives counts only. Demo folders and stop switches are excluded.

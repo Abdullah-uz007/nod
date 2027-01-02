@@ -417,6 +417,7 @@ It keeps the latest 5,000 entries.
 Open **Settings** from Nod's tray icon. Changes save automatically.
 
 - **Cards** shows a sample card. Choose a theme, position and accent color, or click **Default** to reset the accent. Nod adjusts the shade for contrast. Cards ease in and out, following your system's reduced motion preference.
+- **History & rules** shows totals above the list. Use **Reset filters** to clear your search without removing entries.
 - **Nod Live** opens from the tray or Settings. Check each agent’s waiting requests, oldest wait and open
   finished cards. The tray tooltip shows counts at a glance. Answer requests on the floating card.
 - **Nod Island** in Settings → Cards expands from a floating pill into a permission card. Hover or focus

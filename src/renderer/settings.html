@@ -155,7 +155,7 @@
       </div>
       <p id="privacy"></p>
       <div id="weekly" hidden>
-        <div><h2>Nod Recap · Last 7 days</h2><span id="weekCounts"></span></div>
+        <div><h2>Nod Recap · Last 7 days</h2><small id="weekRange"></small><span id="weekCounts"></span></div>
         <div id="weekBars" role="img"></div>
       </div>
       <div id="empty" hidden>
@@ -213,12 +213,13 @@
     <section id="welcome" hidden>
       <h1>Welcome to Nod</h1>
       <p>Answer Claude Code and Codex right where you’re working. Find Nod in your system tray or menu bar anytime.</p>
+      <div class="setup-progress" aria-hidden="true"><i></i><i></i></div>
       <div id="connectStep">
         <h2>1 of 2 · Connect an agent</h2>
         <p>Choose an installed agent to review the permission hooks Nod will add. You can also try the demo first.</p>
         <div class="group">
-          <div class="row">Claude Code<button id="claude"></button></div>
-          <div class="row">Codex<button id="codex"></button></div>
+          <div class="row"><span class="agent-name">Claude Code</span><button id="claude"></button></div>
+          <div class="row"><span class="agent-name">Codex</span><button id="codex"></button></div>
         </div>
         <p id="hint"></p>
         <button class="primary" id="next">Continue</button>

@@ -1098,6 +1098,14 @@ async function main() {
       // A new window is a new process, and that can take seconds to start on a busy computer.
       await panel.waitFor(`document.querySelectorAll('#history-list .row').length >= 8`, 'the history rows', 15000);
       await panel.waitFor(`document.querySelector('#chain')?.textContent.includes('passed')`, 'the tamper check');
+      await panel.eval(`(() => {
+        const input = document.querySelector('#search');
+        input.value = 'no-such-request-7ab13';
+        input.dispatchEvent(new Event('input'));
+      })()`);
+      assert.equal(await panel.eval("document.querySelector('#match-count').textContent"), '0 results');
+      await panel.eval("document.querySelector('#reset-search').click()");
+      assert.ok(await panel.eval("document.querySelectorAll('#history-list .row').length >= 8"));
       const [passedOn, answered, ruleButtons] = await panel.eval(`(() => {
         const rows = [...document.querySelectorAll('.row')].filter((r) => r.querySelector('.kind').textContent === 'Ask 3 questions');
         return [...rows.map((r) => r.querySelector('.subject').textContent), rows.filter((r) => r.querySelector('.actions')).length];
