@@ -617,6 +617,22 @@ async function main() {
       assert.equal(await cdp.eval("document.querySelector('#last-codex').textContent"), 'No cards yet');
       await moveIsland(0, 0);
       await cdp.waitFor("!document.querySelector('#island.peek')", 'pill to shrink');
+      await prefs.eval("$('palette').children[2].click(); pending");
+      assert.equal(await main.eval('nodDebug.settingsState().ui.accent'), '#138078');
+      await prefs.eval("$('reset').click(); pending");
+      await moveIsland(60, 30);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1,
+        x: 60, y: 30, clickCount: 1 });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: 40, y: 34 });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', x: 40, y: 34, clickCount: 1 });
+      await prefs.waitFor("$('position').value === 'custom'", 'custom position after dragging');
+      await prefs.eval("$('position').value = 'bottom-right'; $('position').onchange(); pending");
+      assert.equal(await main.eval('nodDebug.settingsState().ui.islandAnchor'), null);
+      await moveIsland(0, 0);
+      await prefs.eval("$('islandAutoHide').click(); pending");
+      await cdp.waitFor("document.querySelector('#island').hidden", 'auto-hide while idle', 9000);
+      await prefs.eval("$('islandAutoHide').click(); pending");
+      await cdp.waitFor("!document.querySelector('#island').hidden", 'disable auto-hide');
       await main.eval("nodDebug.click('Nod Live')");
       await prefs.waitFor("!$('live').hidden && $('liveHeadline').textContent === 'Queue clear'", 'live view');
       assert.match(await prefs.eval("$('liveStatus').textContent"), /Focus/);
