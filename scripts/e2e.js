@@ -610,6 +610,11 @@ async function main() {
       await prefs.eval("$('reminders').value = 'quiet'; $('reminders').onchange(); pending");
       assert.equal(await main.eval('nodDebug.settingsState().ui.codexSound'), 'mmhm');
       await cdp.waitFor("!document.querySelector('#island').hidden", 'island while idle');
+      assert.ok(await cdp.eval(`(() => {
+        const pill = document.querySelector('#island');
+        const bar = pill.querySelector('.island-bar');
+        return pill.offsetWidth >= 150 && pill.offsetWidth <= 168 && pill.offsetHeight <= 36 && bar.scrollWidth <= bar.clientWidth;
+      })()`), 'the compact pill fits the Focus mode label');
       const moveIsland = (x, y) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
       await moveIsland(0, 0);
       await moveIsland(65, 30);
