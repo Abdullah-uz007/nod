@@ -610,6 +610,13 @@ async function main() {
       await prefs.eval("$('reminders').value = 'quiet'; $('reminders').onchange(); pending");
       assert.equal(await main.eval('nodDebug.settingsState().ui.codexSound'), 'mmhm');
       await cdp.waitFor("!document.querySelector('#island').hidden", 'island while idle');
+      const moveIsland = (x, y) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      await moveIsland(0, 0);
+      await moveIsland(65, 30);
+      await cdp.waitFor("document.querySelector('#island.peek')", 'hover activity');
+      assert.equal(await cdp.eval("document.querySelector('#last-codex').textContent"), 'No cards yet');
+      await moveIsland(0, 0);
+      await cdp.waitFor("!document.querySelector('#island.peek')", 'pill to shrink');
       await main.eval("nodDebug.click('Nod Live')");
       await prefs.waitFor("!$('live').hidden && $('liveHeadline').textContent === 'Queue clear'", 'live view');
       assert.match(await prefs.eval("$('liveStatus').textContent"), /Focus/);
@@ -620,6 +627,8 @@ async function main() {
       await cdp.waitFor("!document.querySelector('#island').hidden", 'island on resume');
       const probe = request(port, token, { route: '/v1/hooks/codex', body: codexShell('git status') });
       await cdp.waitFor(topCard('.translation'), 'command explanation');
+      assert.equal(await cdp.eval("document.querySelector('.pending-count').textContent"), '1 waiting');
+      assert.ok(await cdp.eval("document.querySelector('.card.unfold') !== null"));
       await prefs.waitFor("$('codexWaiting').textContent === '1'", 'live Codex count');
       assert.match(await prefs.eval("$('codexAge').textContent"), /Oldest wait/);
       assert.equal(await prefs.eval("$('claudeWaiting').textContent"), '0');
@@ -629,6 +638,10 @@ async function main() {
       assert.equal((await probe).body, '');
       await cdp.waitFor("!document.querySelector('#island').hidden", 'island after handback');
       await prefs.waitFor("$('codexWaiting').textContent === '0'", 'live handback');
+      assert.match(await cdp.eval("document.querySelector('#last-codex').textContent"), /^Last card/);
+      await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      assert.equal(await cdp.eval("getComputedStyle(document.querySelector('.wave i')).animationName"), 'none');
+      await cdp.send('Emulation.setEmulatedMedia', { features: [] });
       await prefs.eval("document.querySelector('[data-page=cards]').click(); pending");
       await prefs.eval("$('island').click(); pending");
       await prefs.eval("$('focus').click(); pending");

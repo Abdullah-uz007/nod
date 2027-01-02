@@ -401,6 +401,10 @@ The main process sends only per-agent counts, oldest request timestamps, Focus a
 Live view. A local timer updates elapsed time while the page has pending requests. No history is required.
 It does not infer whether an agent is running. When enabled, Island reuses the card window at its
 measured idle size and yields to cards, rule notices and the stop label. Its only action opens Settings.
+The pill shows a local last-card time per agent on hover or keyboard focus. No command text is retained.
+Island animates the clip of the full-size card from the selected screen edge, without delaying the
+shown event or changing the arming timer. Queued cards replace one another without folding back to
+idle. Finished cards do not count toward the waiting badge. Reduced motion skips the morph and wave.
 Focus mode suppresses routine chimes, audible reminders and rule notices. Warnings keep their chime
 unless muted globally. The tray toggles Focus and updates open Settings. Explicit previews use the selected agent sound even during Focus. Per-agent request choices override the default clip but never global mute.
 The translator matches a small list of entire command strings locally. Explanations are display-only

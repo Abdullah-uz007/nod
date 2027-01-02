@@ -419,7 +419,9 @@ Open **Settings** from Nod's tray icon. Changes save automatically.
 - **Cards** shows a sample card. Choose a theme, position and accent color, or click **Default** to reset the accent. Nod adjusts the shade for contrast. Cards ease in and out, following your system's reduced motion preference.
 - **Nod Live** opens from the tray or Settings. Check each agent’s waiting requests, oldest wait and open
   finished cards. The tray tooltip shows counts at a glance. Answer requests on the floating card.
-- **Nod Island** in Settings → Cards keeps a small floating button between requests. Click it for Settings.
+- **Nod Island** in Settings → Cards expands from a floating pill into a permission card. Hover or focus
+  the pill to see the last card time for Claude Code and Codex since enabling it this session. Click for Settings.
+  The waiting count excludes finished cards. Island respects reduced motion.
 - **Command Translator** in Cards adds a plain-English explanation to new cards for recognized commands.
   Always review the original command. Compound commands and unknown flags are left unexplained.
 - **Focus mode** in Settings → Sound quiets routine sounds and rule notifications. Requests still appear.

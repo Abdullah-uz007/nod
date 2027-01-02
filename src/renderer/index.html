@@ -13,7 +13,16 @@
   <body class="is-hidden">
     <div id="live" class="sr-only" role="status" aria-live="assertive" aria-atomic="true"></div>
     <section id="toasts" class="toasts" aria-label="Decisions made by your rules"></section>
-    <button id="island" hidden title="Open Nod settings"></button>
+    <button id="island" type="button" hidden aria-label="Open Nod settings" aria-describedby="island-mode island-activity">
+      <span class="island-bar">
+        <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <strong>Nod</strong><span id="island-mode">Listening</span>
+      </span>
+      <span id="island-activity">
+        <span class="island-row"><i></i>Claude Code<span id="last-claude">No cards yet</span></span>
+        <span class="island-row"><i></i>Codex<span id="last-codex">No cards yet</span></span>
+      </span>
+    </button>
     <main id="stack" class="stack" aria-label="Requests, questions and finished work"></main>
     <section id="stopped" class="stopped" aria-label="Stop everything" hidden></section>
     <script src="icons.js"></script>

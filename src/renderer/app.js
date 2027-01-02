@@ -7,6 +7,26 @@
   const api = window.nod;
   const { icon } = window.NodIcons;
   const island = document.getElementById('island');
+  const islandMode = document.getElementById('island-mode');
+  const lastCard = { claude: document.getElementById('last-claude'), codex: document.getElementById('last-codex') };
+  let peekTimer;
+  function peek(open) {
+    clearTimeout(peekTimer);
+    if (island.hidden || island.classList.contains('peek') === open) return;
+    island.classList.toggle('peek', open);
+    report();
+  }
+  island.addEventListener('pointerenter', () => {
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(() => peek(true), 220);
+  });
+  island.addEventListener('pointerleave', () => {
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(() => peek(island.matches(':focus-visible')), 140);
+  });
+  island.onfocus = () => { if (island.matches(':focus-visible')) peek(true); };
+  island.onblur = () => peek(false);
+  island.onkeydown = event => { if (event.key === 'Escape') peek(false); };
   island.onclick = () => api.settings();
   const stack = document.getElementById('stack');
   const live = document.getElementById('live');
@@ -339,12 +359,14 @@
   function setCounter(node, total) {
     const head = node.querySelector('.head');
     let counter = head.querySelector('.counter');
-    if (total > 1) {
+    const waiting = settings.island ? cards.filter(card => card.kind !== 'finished').length : 0;
+    if (total > 1 || waiting) {
       if (!counter) {
         counter = el('span', 'counter');
         head.append(counter);
       }
-      counter.textContent = `1 of ${total}`;
+      counter.classList.toggle('pending-count', waiting > 0);
+      counter.textContent = waiting ? `${waiting} waiting` : `1 of ${total}`;
     } else if (counter) {
       counter.remove();
     }
@@ -545,7 +567,12 @@
   function report() {
     const showing = stack.querySelector('.card') || toastBox.querySelector('.toast');
     island.hidden = Boolean(!settings.island || settings.capture || showing || !stoppedBox.hidden);
-    if (!island.hidden) island.textContent = settings.focus ? 'Nod · Focus mode' : 'Nod · Listening';
+    if (island.hidden) {
+      clearTimeout(peekTimer);
+      island.classList.remove('peek');
+    } else {
+      islandMode.textContent = settings.focus ? 'Focus mode' : 'Listening';
+    }
     const label = island.hidden ? stoppedBox : island;
     const height = showing || !label.hidden ? Math.ceil(document.body.getBoundingClientRect().height) : 0;
     const width = Math.ceil(showing ? CARD_WIDTH : label.getBoundingClientRect().width) + 2 * ROOM;
@@ -581,6 +608,11 @@
     if (current) current.remove();
     const node = buildCard(top, cards.length);
     if (!settings.capture) node.classList.add('entering', 'waiting');
+    if (!island.hidden && !behind && settings.island) {
+      node.classList.add('unfold');
+      node.style.setProperty('--start-width', island.offsetWidth + 'px');
+      node.style.setProperty('--start-height', island.offsetHeight + 'px');
+    }
     stack.prepend(node);
     shownId = top.id;
     arm(node, top);
@@ -619,11 +651,21 @@
     root.classList.toggle('custom', Boolean(settings.accent));
     root.style.setProperty('--accent', settings.accent || 'transparent');
     document.body.classList.toggle('capture', Boolean(settings.capture));
+    document.body.classList.toggle('island-enabled', Boolean(settings.island && !settings.capture));
     document.body.classList.toggle('from-top', String(settings.position).startsWith('top'));
     document.body.classList.toggle('centered', String(settings.position).endsWith('center'));
     if (settings.room) document.body.style.setProperty('--room', `${settings.room}px`);
     const next = Array.isArray(state.cards) ? state.cards : [];
     const fresh = next.filter((c) => !seen.has(c.id));
+    if (settings.island && !settings.capture) {
+      for (const card of fresh) {
+        if (card.agent !== 'claude' && card.agent !== 'codex') continue;
+        const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        lastCard[card.agent].textContent = 'Last card · ' + time;
+      }
+    } else {
+      for (const row of Object.values(lastCard)) row.textContent = 'No cards yet';
+    }
     for (const c of fresh) seen.add(c.id);
     for (const id of [...seen]) if (!next.some((c) => c.id === id)) seen.delete(id);
     cards = next;
@@ -653,6 +695,15 @@
   function leave(node, next) {
     busy = true;
     clearTimeout(armTimer);
+    const after = pendingState || next;
+    const fold = settings.island && after.settings?.island && !after.cards.length && !after.stopped && !settings.capture &&
+      !toastBox.querySelector('.toast');
+    node.classList.remove('unfold');
+    if (fold) {
+      node.style.removeProperty('--start-width');
+      node.style.removeProperty('--start-height');
+      node.classList.add('fold');
+    }
     node.classList.add('leaving');
     setTimeout(() => {
       busy = false;

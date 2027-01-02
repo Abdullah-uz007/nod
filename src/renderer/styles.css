@@ -1807,31 +1807,85 @@ body.from-top:has(.card, .toast) .stopped {
   }
 }
 
+/* The idle pill and the card share a screen edge, even when the tray position changes. */
+.island-enabled {
+  --pill-width: 186px;
+  --pill-height: 44px;
+  --claude: #ed884b;
+  --codex: #619aff;
+}
 #island:not([hidden]) {
   display: flex;
+  flex-direction: column;
+  justify-content: center;
   align-self: center;
-  align-items: center;
-  gap: 10px;
+  width: var(--pill-width);
+  height: var(--pill-height);
+  padding: 0 15px;
   white-space: nowrap;
-  width: max-content;
+  overflow: hidden;
   border-radius: 24px;
-  padding: 10px 17px;
-  background: var(--card);
   color: var(--text);
+  background: linear-gradient(125deg, var(--chip), transparent 65%), var(--card);
   font: 600 13px var(--font);
-  box-shadow: 0 3px 12px #0003;
-  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  box-shadow: 0 4px 14px #0003, inset 0 1px var(--sheen);
+  border: 1px solid var(--line-strong);
   cursor: pointer;
 }
-#island::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--focus);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus) 15%, transparent);
+#island.peek:not([hidden]) { width: 276px; height: 122px; }
+#island:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+.island-bar, .island-row, .wave { display: flex; align-items: center; }
+.island-bar { gap: 9px; min-height: 40px; }
+.island-bar strong { font-size: 15px; letter-spacing: -0.4px; }
+#island-mode { margin-left: auto; color: var(--text-2); font-weight: 500; font-size: 12px; }
+.wave { gap: 2px; height: 20px; }
+.wave i { width: 3px; height: 7px; border-radius: 3px; background: var(--codex); }
+.wave i:nth-child(2) { height: 15px; animation-delay: -500ms; }
+.wave i:nth-child(3) { height: 20px; background: var(--primary); animation-delay: -900ms; }
+.wave i:nth-child(4) { height: 12px; animation-delay: -1300ms; }
+.wave i:nth-child(n+4) { background: var(--claude); }
+#island-activity { display: none; }
+.peek #island-activity { display: block; border-top: 1px solid var(--line); padding: 6px 0; }
+.island-row { gap: 9px; line-height: 28px; }
+.island-row i { width: 8px; height: 8px; border-radius: 50%; background: var(--claude); }
+.island-row + .island-row i { background: var(--codex); }
+.island-row span { margin-left: auto; font-size: 12px; font-weight: 450; color: var(--text-2); }
+.pending-count {
+  color: var(--text);
+  background: color-mix(in srgb, var(--agent) 16%, transparent);
+  padding: 3px 10px;
 }
-#island:hover { border-color: var(--focus); }
+@media (prefers-reduced-motion: no-preference) {
+  .wave i { animation: breathe 2.6s ease-in-out infinite; }
+  @keyframes breathe { 50% { transform: scaleY(0.48); opacity: 0.75; } }
+  .island-enabled :is(.unfold, .fold, #island.peek) {
+    --dx: calc(100% - var(--start-width, var(--pill-width)));
+    --dy: calc(100% - var(--start-height, var(--pill-height)));
+    --left: var(--dx);
+    --right: 0px;
+    --top: var(--dy);
+    --bottom: 0px;
+  }
+  .island-enabled.centered :is(.unfold, .fold, #island.peek) {
+    --left: calc(var(--dx) / 2);
+    --right: var(--left);
+  }
+  .island-enabled.from-top :is(.unfold, .fold, #island.peek) {
+    --top: 0px;
+    --bottom: var(--dy);
+  }
+  @keyframes open-island {
+    from { clip-path: inset(var(--top) var(--right) var(--bottom) var(--left) round 24px); }
+    to { clip-path: inset(0 round var(--radius)); }
+  }
+  @keyframes reveal-island { from { opacity: 0; } to { opacity: 1; } }
+  #island.peek { animation: open-island 240ms cubic-bezier(.18,.8,.24,1); }
+  .peek #island-activity { animation: reveal-island 160ms 70ms backwards; }
+  .card.entering.unfold { animation: open-island 330ms cubic-bezier(.18,.8,.24,1); }
+  .card.unfold > :is(.head, .body, .actions, .links) { animation: reveal-island 190ms 80ms backwards; }
+  .card.leaving.fold { animation: open-island 230ms cubic-bezier(.18,.8,.24,1) reverse forwards; }
+  .card.fold > :is(.head, .body, .actions, .links, .outcome) { animation: reveal-island 120ms reverse forwards; }
+}
 .translation {
   padding: 8px 12px;
   font: 13px/1.45 var(--font);
