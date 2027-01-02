@@ -1809,8 +1809,8 @@ body.from-top:has(.card, .toast) .stopped {
 
 /* The idle pill and the card share a screen edge, even when the tray position changes. */
 .island-enabled {
-  --pill-width: 186px;
-  --pill-height: 44px;
+  --pill-width: 150px;
+  --pill-height: 36px;
   --claude: #ed884b;
   --codex: #619aff;
 }
@@ -1821,7 +1821,7 @@ body.from-top:has(.card, .toast) .stopped {
   align-self: center;
   width: var(--pill-width);
   height: var(--pill-height);
-  padding: 0 15px;
+  padding: 0 11px;
   white-space: nowrap;
   overflow: hidden;
   border-radius: 24px;
@@ -1835,14 +1835,14 @@ body.from-top:has(.card, .toast) .stopped {
 #island.peek:not([hidden]) { width: 276px; height: 122px; }
 #island:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
 .island-bar, .island-row, .wave { display: flex; align-items: center; }
-.island-bar { gap: 9px; min-height: 40px; }
-.island-bar strong { font-size: 15px; letter-spacing: -0.4px; }
+.island-bar { gap: 6px; min-height: 32px; }
+.island-bar strong { font-size: 14px; letter-spacing: -0.3px; }
 #island-mode { margin-left: auto; color: var(--text-2); font-weight: 500; font-size: 12px; }
-.wave { gap: 2px; height: 20px; }
-.wave i { width: 3px; height: 7px; border-radius: 3px; background: var(--codex); }
-.wave i:nth-child(2) { height: 15px; animation-delay: -500ms; }
-.wave i:nth-child(3) { height: 20px; background: var(--primary); animation-delay: -900ms; }
-.wave i:nth-child(4) { height: 12px; animation-delay: -1300ms; }
+.wave { gap: 2px; height: 16px; }
+.wave i { width: 2px; height: 6px; border-radius: 3px; background: var(--codex); }
+.wave i:nth-child(2) { height: 12px; animation-delay: -500ms; }
+.wave i:nth-child(3) { height: 16px; background: var(--primary); animation-delay: -900ms; }
+.wave i:nth-child(4) { height: 10px; animation-delay: -1300ms; }
 .wave i:nth-child(n+4) { background: var(--claude); }
 #island-activity { display: none; }
 .peek #island-activity { display: block; border-top: 1px solid var(--line); padding: 6px 0; }
@@ -1899,7 +1899,8 @@ body.from-top:has(.card, .toast) .stopped {
 #island-mode { display: inline-flex; align-items: center; gap: 4px; }
 #island[data-result=ok] #island-mode { color: var(--ok); }
 #island[data-result=deny] #island-mode { color: var(--danger); }
-#island[data-result] .wave { display: none; }
+#island[data-result] :is(.wave, strong) { display: none; }
+#island[data-result] #island-mode { margin-inline: auto; }
 .island-enabled .card {
   box-shadow: var(--shadow), 0 2px 14px color-mix(in srgb, var(--agent) 21%, transparent);
 }
