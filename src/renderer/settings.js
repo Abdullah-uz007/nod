@@ -4,6 +4,55 @@ const $ = (id) => document.getElementById(id);
 const pages = document.querySelectorAll('[data-page]');
 let pending = Promise.resolve();
 
+let liveTimer;
+let liveRevision = 0;
+
+function updateLivePage(name) {
+  const revision = ++liveRevision;
+  clearInterval(liveTimer);
+  if (name !== 'live') return;
+  window.preferences.request('live').then(snapshot => {
+    if (revision === liveRevision) renderLive(snapshot);
+  }).catch(() => {
+    if (revision === liveRevision) renderLive({ status: 'Unavailable', rows: [] });
+  });
+}
+
+function renderLive({ status, focus, rows }) {
+  clearInterval(liveTimer);
+  const count = rows.reduce((sum, row) => sum + row.waiting, 0);
+  $('liveStatus').textContent = status + (focus ? ' · Focus' : '');
+  $('liveStatus').dataset.active = String(status === 'Listening');
+  $('liveHeadline').textContent = count ? count + (count === 1 ? ' request waiting' : ' requests waiting') :
+    status === 'Listening' ? 'Queue clear' : 'Nod is ' + status.toLowerCase();
+  $('liveHint').textContent = count ? 'Answer in the floating permission card.' :
+    status === 'Listening' ? 'New requests will appear here.' : 'Check Nod in the tray.';
+  for (const agent of ['claude', 'codex']) {
+    const row = rows.find(item => item.agent === agent);
+    $(agent + 'Waiting').textContent = row?.waiting ?? '—';
+    $(agent + 'Done').textContent = row?.finished ?? '—';
+    $(agent + 'Age').textContent = row ? row.waiting ? 'Waiting' : 'No requests pending' : 'Unavailable';
+  }
+  const ticking = rows.filter(row => row.oldest !== null);
+  function tick() {
+    for (const row of ticking) {
+      const seconds = Math.max(0, Math.floor((Date.now() - row.oldest) / 1000));
+      $(row.agent + 'Age').textContent = 'Oldest wait · ' + Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's';
+    }
+  }
+  if (ticking.length) {
+    tick();
+    liveTimer = setInterval(tick, 1000);
+  }
+}
+
+window.preferences.onLive(snapshot => {
+  if ($('live').hidden) return;
+  liveRevision++;
+  renderLive(snapshot);
+});
+window.preferences.openLive(() => showPage('live'));
+
 function showPage(name) {
   for (const button of pages) {
     const active = button.dataset.page === name;
@@ -11,6 +60,7 @@ function showPage(name) {
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
+  updateLivePage(name);
   $('status').textContent = '';
   document.title = name === 'welcome' ? 'Welcome to Nod' : 'Nod settings';
   document.querySelector('main').scrollTop = 0;
@@ -22,9 +72,14 @@ function applyAccent(value) {
   root.style.setProperty('--accent', value || 'transparent');
 }
 
+window.preferences.onFocus(enabled => { $('focus').checked = enabled; });
+
 function displayVolume() {
   document.querySelector('output').textContent = $('volume').value + '%';
   $('preview').disabled = $('soundChoice').value === 'off' || $('volume').value === '0';
+  for (const agent of ['claude', 'codex']) {
+    $(agent + 'Preview').disabled = $('preview').disabled || $(agent + 'Sound').value === 'off';
+  }
 }
 
 function render(state) {
@@ -38,6 +93,7 @@ function render(state) {
   $('keys').textContent = state.keys;
   $('version').textContent = 'Nod ' + state.version;
   $('volume').value = ui.volume;
+  for (const id of ['focus', 'island', 'translate']) $(id).checked = ui[id];
   displayVolume();
   $('accent').value = ui.accent || '#5865ce';
   applyAccent(ui.accent);
@@ -82,7 +138,7 @@ for (const button of pages) {
     request('read');
   };
 }
-for (const id of ['theme', 'position', 'accent', 'volume', 'soundChoice', 'finishedAfterSec']) {
+for (const id of ['theme', 'position', 'accent', 'claudeSound', 'codexSound', 'reminders', 'volume', 'soundChoice', 'finishedAfterSec']) {
   $(id).onchange = () => {
     let value = $(id).value;
     if (id === 'volume') value = Number(value);
@@ -90,13 +146,14 @@ for (const id of ['theme', 'position', 'accent', 'volume', 'soundChoice', 'finis
     request(id === 'soundChoice' ? 'sound' : id, value);
   };
 }
-for (const id of ['shortcuts', 'ruleToasts', 'login']) {
+for (const id of ['focus', 'island', 'translate', 'shortcuts', 'ruleToasts', 'login']) {
   $(id).onchange = () => request(id, $(id).checked);
 }
 for (const id of ['choose', 'file', 'demo', 'preview']) {
   $(id).onclick = () => request(id);
 }
 for (const agent of ['claude', 'codex']) {
+  $(agent + 'Preview').onclick = () => request('preview', agent);
   $(agent).onclick = () => {
     $(agent).disabled = true;
     request('connect', agent);
@@ -119,5 +176,5 @@ $('finish').onclick = () => {
   showPage('cards');
   pages[0].focus();
 };
-showPage(location.hash === '#welcome' ? 'welcome' : 'cards');
+showPage(location.hash === '#welcome' ? 'welcome' : location.hash === '#live' ? 'live' : 'cards');
 request('read');

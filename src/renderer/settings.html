@@ -15,6 +15,9 @@
     <button data-page="cards">
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14M3 7h18v13H3zM7 11h6M7 15h3"/></svg>
       Cards</button>
+    <button data-page="live">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
+      Nod Live</button>
     <button data-page="sound">
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg>
       Sound</button>
@@ -49,19 +52,61 @@
         <div class="row"><label for="accent">Accent color</label>
           <div class="actions"><button id="reset">Default</button><input type="color" id="accent"></div>
         </div>
+        <label><span>Nod Island<small>Keep a floating pill between requests</small></span><input id="island" type="checkbox"></label>
+        <label><span>Command Translator<small>Explain common commands on new cards</small></span><input id="translate" type="checkbox"></label>
+        <label>Smart reminders<select id="reminders"></select></label>
         <label>Finished card<select id="finishedAfterSec"></select></label>
       </div>
+    </section>
+    <section id="live" hidden>
+      <div class="live-head"><h1>Nod Live</h1><span id="liveStatus" role="status">Connecting</span></div>
+      <div class="live-hero">
+        <small>Permission queue</small>
+        <strong id="liveHeadline" aria-live="polite">Checking requests…</strong>
+        <span id="liveHint"></span>
+      </div>
+      <h2>By agent</h2>
+      <div class="live-agents">
+        <article aria-label="Claude Code">
+          <h3>Claude Code</h3>
+          <div class="live-numbers">
+            <div><strong id="claudeWaiting">—</strong><small>Waiting</small></div>
+            <div><strong id="claudeDone">—</strong><small>Finished</small></div>
+          </div>
+          <span id="claudeAge"></span>
+        </article>
+        <article aria-label="Codex">
+          <h3>Codex</h3>
+          <div class="live-numbers">
+            <div><strong id="codexWaiting">—</strong><small>Waiting</small></div>
+            <div><strong id="codexDone">—</strong><small>Finished</small></div>
+          </div>
+          <span id="codexAge"></span>
+        </article>
+      </div>
+      <p>Counts reflect open cards. Finished cards leave this view when dismissed. Work outside Nod isn’t tracked.</p>
     </section>
     <section id="sound" hidden>
       <h1>Sound</h1>
       <p>Choose what you hear when an agent asks for permission.</p>
       <div class="group">
+        <label><span>Focus mode<small>Quiet routine sounds and rule notifications</small></span><input id="focus" type="checkbox"></label>
         <label>Request sound<select id="soundChoice"></select></label>
         <div class="row"><button id="choose">Choose your own…</button><button class="primary" id="preview">▶ Preview</button></div>
+        <div class="agent-audio">
+          <label for="claudeSound">Claude Code</label>
+          <select id="claudeSound"></select>
+          <button id="claudePreview" aria-label="Preview Claude Code sound">▶ Preview</button>
+        </div>
+        <div class="agent-audio">
+          <label for="codexSound">Codex</label>
+          <select id="codexSound"></select>
+          <button id="codexPreview" aria-label="Preview Codex sound">▶ Preview</button>
+        </div>
         <label>Volume<input id="volume" type="range" min="0" max="100"><output for="volume"></output></label>
       </div>
       <p>Choose a clip up to 3 seconds and 2 MB. Nod keeps a private copy on this computer.</p>
-      <p>Volume applies to all cards. Warning and finished cards keep their own chimes. Choose Off to silence everything.</p>
+      <p>Focus mode keeps warnings audible. You can still preview sounds. Choose Off above to mute all sounds.</p>
     </section>
     <section id="general" hidden>
       <h1>General</h1>
@@ -93,6 +138,10 @@
         <select id="month" aria-label="Activity month"></select>
       </div>
       <p id="privacy"></p>
+      <div id="weekly" hidden>
+        <div><h2>Nod Recap · Last 7 days</h2><span id="weekCounts"></span></div>
+        <div id="weekBars" role="img"></div>
+      </div>
       <div id="empty" hidden>
         <h2>No requests this month</h2>
         <p id="empty-detail"></p>

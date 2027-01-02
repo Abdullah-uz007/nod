@@ -6,6 +6,8 @@
 (() => {
   const api = window.nod;
   const { icon } = window.NodIcons;
+  const island = document.getElementById('island');
+  island.onclick = () => api.settings();
   const stack = document.getElementById('stack');
   const live = document.getElementById('live');
   const toastBox = document.getElementById('toasts');
@@ -216,6 +218,8 @@
         pre.style.setProperty('--indent', `${prompt.length}ch`);
         pre.append(el('span', 'prompt', prompt), highlight(d.text));
         wrap.append(scrollBox(pre));
+        const explanation = settings.translate && explainCommand(d.text);
+        if (explanation) wrap.append(el('div', 'translation', explanation));
         return wrap;
       }
       case 'diff':
@@ -540,11 +544,15 @@
 
   function report() {
     const showing = stack.querySelector('.card') || toastBox.querySelector('.toast');
-    const height = showing || !stoppedBox.hidden ? Math.ceil(document.body.getBoundingClientRect().height) : 0;
-    const width = Math.ceil(showing ? CARD_WIDTH : stoppedBox.getBoundingClientRect().width) + 2 * ROOM;
-    if (`${width}x${height}` !== lastSize) {
-      lastSize = `${width}x${height}`;
-      api.reportSize({ width, height });
+    island.hidden = Boolean(!settings.island || settings.capture || showing || !stoppedBox.hidden);
+    if (!island.hidden) island.textContent = settings.focus ? 'Nod · Focus mode' : 'Nod · Listening';
+    const label = island.hidden ? stoppedBox : island;
+    const height = showing || !label.hidden ? Math.ceil(document.body.getBoundingClientRect().height) : 0;
+    const width = Math.ceil(showing ? CARD_WIDTH : label.getBoundingClientRect().width) + 2 * ROOM;
+    const size = `${width}x${height}-${island.hidden}`;
+    if (size !== lastSize) {
+      lastSize = size;
+      api.reportSize({ width, height, idle: !island.hidden });
     }
   }
 
@@ -582,10 +590,26 @@
     api.shown(top.id);
   }
 
+  let cancelReminders = () => {};
+
+  function updateReminders() {
+    cancelReminders();
+    const card = cards[0];
+    const node = stack.querySelector('.card');
+    if (!node || settings.capture) return;
+    cancelReminders = scheduleReminders(card, settings.reminders, (sound) => {
+      if (busy || !node.isConnected || shownId !== card.id) return;
+      node.classList.add('reminding');
+      setTimeout(() => node.classList.remove('reminding'), 3000);
+      if (sound) chime('reminder', null, null, card.agent);
+    });
+  }
+
   function applyState(state) {
     if (!state) return;
+    const wasFocused = settings.focus;
     settings = { ...settings, ...(state.settings || {}) };
-    if (settings.sound === 'off' && audio) {
+    if ((settings.sound === 'off' || settings.focus && !wasFocused) && audio) {
       playing++;
       if (ownSource) { ownSource.stop(); ownSource = null; }
       clearTimeout(pauseTimer);
@@ -604,10 +628,11 @@
     for (const id of [...seen]) if (!next.some((c) => c.id === id)) seen.delete(id);
     cards = next;
     render();
+    updateReminders();
     if (fresh.length && !settings.capture) {
       const c = fresh[fresh.length - 1];
       const done = c.kind === 'finished';
-      chime(fresh.some((card) => card.risk.level === 'danger') ? 'danger' : done ? 'finished' : 'request');
+      chime(fresh.some((card) => card.risk.level === 'danger') ? 'danger' : done ? 'finished' : 'request', null, null, c.agent);
       announce(`${c.agentName} ${done ? '' : 'wants to '}${lowerFirst(c.title)}${c.project ? ` in ${c.project}` : ''}.`);
     }
   }
@@ -684,6 +709,7 @@
 
   // Frequency and start of each note.
   const CHIMES = {
+    reminder: [[740, 0]],
     request: [
       [880, 0],
       [1318.5, 0.085],
@@ -739,12 +765,13 @@
 
   // A running audio engine keeps using a little CPU even when it's silent, so it's woken for
   // each chime and paused again once the notes have finished.
-  async function chime(kind, preview = null, buffer = null) {
-    if (!preview && (settings.sound === 'off' || settings.sound === false)) return;
+  async function chime(kind, preview = null, buffer = null, agent = null) {
+    const selected = preview || requestSound(settings, agent, kind);
+    if (selected === 'off') return;
     try {
       if (!preview && settings.soundQuiet) {
         document.body.dataset.soundKind = kind === 'request'
-          ? settings.sound === 'own' && !ownBuffer ? 'original' : settings.sound : kind;
+          ? selected === 'own' && !ownBuffer ? 'original' : selected : kind;
         return;
       }
       const version = ++playing;
@@ -757,7 +784,7 @@
       const output = audio.createGain();
       output.gain.value = (settings.volume ?? 100) / 100;
       output.connect(audio.destination);
-      const choice = kind === 'request' ? preview || settings.sound : 'original';
+      const choice = kind === 'request' ? selected : 'original';
       const chosen = choice === 'own' ? buffer || ownBuffer : null;
       let duration = 0.6;
       if (chosen) {
@@ -805,7 +832,7 @@
       // The last note ends about 0.6 s in.
       pauseTimer = setTimeout(() => audio.suspend().catch(() => {}), (duration + 0.4) * 1000);
     } catch {
-      if (kind === 'request' && (preview || settings.sound) !== 'original') {
+      if (kind === 'request' && selected !== 'original') {
         chime('request', 'original');
       }
     }

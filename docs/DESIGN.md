@@ -396,6 +396,22 @@ Nod Wrapped renders those counters to a local 1080 × 1350 canvas. Save PNG open
 
 ## UX spec
 
+**Attention settings.** Nod Live counts pending and visible finished cards in the tray tooltip and Settings.
+The main process sends only per-agent counts, oldest request timestamps, Focus and listener status to the
+Live view. A local timer updates elapsed time while the page has pending requests. No history is required.
+It does not infer whether an agent is running. When enabled, Island reuses the card window at its
+measured idle size and yields to cards, rule notices and the stop label. Its only action opens Settings.
+Focus mode suppresses routine chimes, audible reminders and rule notices. Warnings keep their chime
+unless muted globally. The tray toggles Focus and updates open Settings. Explicit previews use the selected agent sound even during Focus. Per-agent request choices override the default clip but never global mute.
+The translator matches a small list of entire command strings locally. Explanations are display-only
+and never change the risk label, rules, decision, command or timeout.
+
+**Nod Recap.** Insights computes seven local calendar days ending today from the same history as
+monthly summaries. Allowed and denied include rules. Other covers remaining recorded outcomes.
+The settings window receives counts only. Demo folders and stop switches are excluded.
+
+**Smart reminders.** The renderer schedules only future reminders for the front request from its original receipt time. State changes cancel old timers. Finished cards, captures, expired requests and missed reminders after sleep stay quiet. The optional chime uses the normal volume and mute controls. No reminder changes a deadline or sends a decision.
+
 **Settings window.** The tray opens a single sandboxed window with Cards, Sound, General, Insights, Setup guide and About Nod pages. Only its main frame can invoke the preferences handler. The main process validates changes and returns UI preferences and agent status without the server token. On first run the guide opens automatically. Connection buttons reuse the existing agent confirmation dialogs, and the demo is optional.
 
 **Personalization.** Volume defaults to 100 percent and scales the final Web Audio output for previews, clips and built-in chimes. The color picker stores a six-digit hex accent. The preview and card share light and dark contrast adjustments. Warning colors retain their meaning. A card enters from its configured edge over 360 ms and fades back over 220 ms. Reduced motion uses a fade.

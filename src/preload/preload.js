@@ -51,8 +51,11 @@ contextBridge.exposeInMainWorld('nod', {
   shown(id) {
     ipcRenderer.send('nod:shown', String(id));
   },
-  reportSize({ width, height }) {
-    ipcRenderer.send('nod:size', { width: Math.round(Number(width) || 0), height: Math.round(Number(height) || 0) });
+  settings() { ipcRenderer.send('nod:settings'); },
+  reportSize({ width, height, idle }) {
+    ipcRenderer.send('nod:size', {
+      width: Math.round(Number(width) || 0), height: Math.round(Number(height) || 0), idle: idle === true,
+    });
   },
   ready() {
     ipcRenderer.send('nod:ready');

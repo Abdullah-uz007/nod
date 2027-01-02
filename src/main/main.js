@@ -23,7 +23,8 @@ const {
 } = require('electron');
 
 const brand = require('../core/brand');
-const { summarizeMonths } = require('../core/insights');
+const { summarizeLive } = require('../core/live');
+const { summarizeMonths, summarizeWeek } = require('../core/insights');
 const sounds = require('../core/sound');
 const { loadConfig, saveConfig, configPath, nodHome, POSITIONS, THEMES } = require('../core/config');
 const { NodServer } = require('../core/server');
@@ -81,6 +82,7 @@ let visible = false;
 let lastHeight = 0;
 let lastWidth = WINDOW_WIDTH;
 let displayId = null;
+let showingIsland = false;
 let serverError = null;
 let shortcuts = { allow: false, deny: false };
 let writingOn = null; // the card you're writing on
@@ -261,7 +263,13 @@ function hideWindow() {
 }
 
 /** The page reports the room it needs. A height of 0 means it has nothing to show. */
-function onSize({ width, height }) {
+function onSize({ width, height, idle }) {
+  // The pill keeps the window visible between requests, bypassing hideWindow and showWindow.
+  if (visible && idle && !showingIsland) returnKeyboard();
+  if (visible && !idle && showingIsland && height > 0) {
+    displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;
+  }
+  showingIsland = idle;
   if (!(height > 0)) {
     lastHeight = 0;
     hideWindow();
@@ -286,7 +294,7 @@ function summaryOf(card) {
 
 /** Shows briefly that a rule or your stop answered, so nothing happens out of sight. */
 function showRuleNote({ card, action, rule }) {
-  if (!config.ui.ruleToasts) return;
+  if (config.ui.focus || !config.ui.ruleToasts) return;
   send('nod:toast', {
     id: card.id,
     agent: card.agent,
@@ -338,6 +346,12 @@ function setHistoryEnabled(on) {
 function rendererSettings() {
   return {
     position: config.ui.position,
+    focus: config.ui.focus,
+    island: config.ui.island && !serverError && !config.ui.paused,
+    translate: config.ui.translate,
+    claudeSound: config.ui.claudeSound,
+    codexSound: config.ui.codexSound,
+    reminders: config.ui.reminders,
     volume: config.ui.volume,
     accent: config.ui.accent,
     sound: config.ui.sound,
@@ -352,8 +366,14 @@ function rendererSettings() {
   };
 }
 
+function liveState() {
+  const status = stoppedSince ? 'Stopped' : serverError ? 'Unavailable' : config.ui.paused ? 'Paused' : 'Listening';
+  return { status, focus: config.ui.focus, rows: summarizeLive(controller.cards(), finished.cards()) };
+}
+
 /** Requests come first: an agent waits for those. */
 function pushState() {
+  if (preferences && !preferences.isDestroyed()) preferences.webContents.send('nod:live', liveState());
   send('nod:state', {
     cards: [...controller.cards(), ...finished.cards()],
     settings: rendererSettings(),
@@ -371,7 +391,11 @@ function wireIpc() {
   ipcMain.handle('nod:preferences', async (event, key, value) => {
     if (!preferences || event.sender !== preferences.webContents ||
         event.senderFrame !== preferences.webContents.mainFrame) throw new Error('Invalid settings window');
-    if (key === 'insights') return { enabled: history.enabled, months: summarizeMonths(history.readAll()) };
+    if (key === 'live') return liveState();
+    if (key === 'insights') {
+      const entries = history.readAll();
+      return { enabled: history.enabled, months: summarizeMonths(entries), week: summarizeWeek(entries) };
+    }
     if (key === 'save-recap') return saveRecap(value);
     if (key === 'creator') return shell.openExternal('https://github.com/Abdullah-uz007');
     if (key === 'repository' && brand.repoUrl) return shell.openExternal(brand.repoUrl);
@@ -391,7 +415,12 @@ function wireIpc() {
     pushState();
   });
   ipcMain.on('nod:size', (event, size) => {
-    if (fromCard(event)) onSize({ width: Number(size?.width), height: Number(size?.height) });
+    if (fromCard(event)) {
+      onSize({ width: Number(size?.width), height: Number(size?.height), idle: size?.idle === true });
+    }
+  });
+  ipcMain.on('nod:settings', (event) => {
+    if (fromCard(event)) openSettings();
   });
   ipcMain.on('nod:resume', (event) => {
     // The label can come up right under your mouse. A click that early wasn't meant for it.
@@ -515,6 +544,7 @@ function setPaused(paused) {
     controller.releaseAll();
     finished.clear();
   }
+  pushState();
   tray.refresh();
 }
 
@@ -580,8 +610,17 @@ function trayStatus() {
   if (stoppedSince) return { state: 'stopped', tooltip: `${brand.name}: all agents are stopped`, count: 0 };
   if (serverError) return { state: 'paused', tooltip: `${brand.name}: ${serverError}`, count: 0 };
   if (config.ui.paused) return { state: 'paused', tooltip: `${brand.name} is paused`, count: 0 };
+  const live = summarizeLive(controller?.cards() || [], finished?.cards() || []);
+  if (live.some(row => row.waiting || row.finished)) {
+    const counts = live.map(({ agent, waiting, finished: done }) => {
+      const label = agent === 'claude' ? 'Claude' : 'Codex';
+      const parts = [waiting && waiting + ' waiting', done && done + ' finished'].filter(Boolean);
+      return parts.length ? label + ' · ' + parts.join(', ') : '';
+    });
+    return { state: count ? 'alert' : 'normal', tooltip: ['Nod Live', ...counts].filter(Boolean).join('\n'), count };
+  }
   if (count) return { state: 'alert', tooltip: `${brand.name}: ${count} waiting`, count };
-  return { state: 'normal', tooltip: `${brand.name}: listening`, count: 0 };
+  return { state: 'normal', tooltip: config.ui.focus ? 'Nod · Focus mode' : `${brand.name}: listening`, count: 0 };
 }
 
 function agentItem(label, state, installed, connect, disconnect) {
@@ -624,6 +663,16 @@ function trayMenu() {
       click: () => stopEverything(!stopped),
     },
     { type: 'separator' },
+    {
+      label: 'Focus mode', type: 'checkbox', checked: config.ui.focus,
+      click: () => {
+        setUi({ focus: !config.ui.focus });
+        pushState();
+        tray.refresh();
+        preferences?.webContents.send('nod:focus', config.ui.focus);
+      },
+    },
+    { label: 'Nod Live', click: () => openSettings(false, 'live') },
     { label: 'History & rules…', click: () => panel.open() },
     ...(rules.error ? [{ label: "rules.json can't be read: asking about everything", click: () => panel.open() }] : []),
     {
@@ -686,8 +735,9 @@ async function saveRecap(bytes) {
 let preferences;
 const supportsLogin = app.isPackaged && process.platform !== 'linux';
 
-function openSettings(welcome = false) {
+function openSettings(welcome = false, page = '') {
   if (preferences) {
+    if (page === 'live') preferences.webContents.send('nod:open-live');
     preferences.show();
     preferences.focus();
     return;
@@ -704,12 +754,13 @@ function openSettings(welcome = false) {
   const window = preferences;
   window.once('ready-to-show', () => { if (!window.isDestroyed()) window.show(); });
   window.once('closed', () => { preferences = null; });
-  window.loadFile(path.join(__dirname, '../renderer/settings.html'), { hash: welcome ? 'welcome' : '' });
+  window.loadFile(path.join(__dirname, '../renderer/settings.html'), { hash: welcome ? 'welcome' : page });
 }
 
 function settingsState() {
   const ui = config.ui;
   const status = agents.status(config);
+  const choices = { default: 'Use request sound', original: 'Original', mmhm: 'Mm-hm?', off: 'Silent' };
   return {
     ui, version: app.getVersion(),
     login: supportsLogin ? app.getLoginItemSettings().openAtLogin : null,
@@ -717,6 +768,12 @@ function settingsState() {
     installed: status.installed, claude: status.claude, codex: status.codex,
     keys: keyLabel(ui.allowKey) + ' allow, ' + keyLabel(ui.denyKey) + ' deny',
     options: {
+      claudeSound: choices,
+      codexSound: choices,
+      reminders: {
+        off: 'Off', quiet: 'Highlight after 30 sec', once: 'Highlight + chime at 2 min',
+        twice: 'Highlight + chimes at 2 and 5 min',
+      },
       position: POSITION_LABELS,
       theme: THEME_LABELS,
       finishedAfterSec: [...new Set([...FINISHED_AFTER, ui.finishedAfterSec])].map((sec) => [
@@ -749,6 +806,18 @@ async function changeSetting(key, value) {
     case 'login':
       if (supportsLogin && typeof value === 'boolean') app.setLoginItemSettings({ openAtLogin: value });
       break;
+    case 'focus':
+    case 'translate':
+    case 'island':
+      if (typeof value === 'boolean') setUi({ [key]: value });
+      break;
+    case 'claudeSound':
+    case 'codexSound':
+      if (['default', 'original', 'mmhm', 'off'].includes(value)) setUi({ [key]: value });
+      break;
+    case 'reminders':
+      if (['off', 'quiet', 'once', 'twice'].includes(value)) setUi({ reminders: value });
+      break;
     case 'volume':
       if (Number.isInteger(value) && value >= 0 && value <= 100) setUi({ volume: value });
       break;
@@ -761,9 +830,14 @@ async function changeSetting(key, value) {
       pushState();
       if (value !== 'off') await trySound(value);
       break;
-    case 'preview':
-      if (config.ui.sound !== 'off' && await trySound(config.ui.sound) !== 'ok') throw new Error('Preview failed');
+    case 'preview': {
+      const ui = config.ui;
+      const choice = value === 'claude' ? ui.claudeSound : value === 'codex' ? ui.codexSound : 'default';
+      const sound = choice === 'default' ? ui.sound : choice;
+      if (ui.sound === 'off' || sound === 'off' || !ui.volume) return;
+      if (await trySound(sound) !== 'ok') throw new Error('Preview failed');
       break;
+    }
     case 'choose': await chooseSound(); break;
     case 'file': shell.showItemInFolder(configPath()); break;
     case 'demo':
@@ -885,6 +959,7 @@ async function start() {
   finished = new Finished({ server, after: () => config.ui.finishedAfterSec });
   finished.on('change', () => {
     watchPresence();
+    tray?.refresh();
     pushState();
   });
 

@@ -169,6 +169,26 @@
     if (!$('recap').hidden) draw(summary);
   }
 
+  function showWeek({ daily, allowed, denied, other }) {
+    const total = allowed + denied + other;
+    $('weekly').hidden = !total;
+    $('weekCounts').textContent = [total + ' total', allowed + ' allowed', denied + ' denied',
+      other + ' other'].join(' · ');
+    const peak = Math.max(1, ...daily);
+    const labels = [];
+    $('weekBars').replaceChildren(...daily.map((count, i) => {
+      const bar = document.createElement('i');
+      const date = new Date();
+      date.setDate(date.getDate() - 6 + i);
+      bar.title = date.toLocaleDateString(undefined, { weekday: 'short' }) + ' · ' + count;
+      labels.push(bar.title);
+      bar.style.height = Math.max(3, 36 * count / peak) + 'px';
+      if (!count) bar.style.opacity = '0.25';
+      return bar;
+    }));
+    $('weekBars').setAttribute('aria-label', labels.join(', '));
+  }
+
   async function refresh() {
     if ($('insights').hidden) return;
     const revision = ++generation;
@@ -176,12 +196,14 @@
     try {
       const data = await api.request('insights');
       if (revision !== generation) return;
+      showWeek(data.week);
       months = data.months;
       enabled = data.enabled;
       $('month').replaceChildren(...months.map(item => new Option(monthLabel(item.month), item.month)));
       if (months.some(item => item.month === previous)) $('month').value = previous;
       display();
     } catch {
+      $('weekly').hidden = true;
       $('privacy').textContent = 'Couldn’t read history. Reopen Insights to try again.';
       $('stats').hidden = $('recap').hidden = true;
     }
