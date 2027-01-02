@@ -396,7 +396,9 @@ Nod Wrapped renders those counters to a local 1080 × 1350 canvas. Save PNG open
 
 ## UX spec
 
-**Attention settings.** Nod Live counts pending and visible finished cards in the tray tooltip.
+**Attention settings.** Nod Live counts pending and visible finished cards in the tray tooltip and Settings.
+The main process sends only per-agent counts, oldest request timestamps, Focus and listener status to the
+Live view. A local timer updates elapsed time while the page has pending requests. No history is required.
 It does not infer whether an agent is running. When enabled, Island reuses the card window at its
 measured idle size and yields to cards, rule notices and the stop label. Its only action opens Settings.
 Focus mode suppresses routine chimes, audible reminders and rule notices. Warnings keep their chime

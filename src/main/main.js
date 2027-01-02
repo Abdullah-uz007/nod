@@ -23,6 +23,7 @@ const {
 } = require('electron');
 
 const brand = require('../core/brand');
+const { summarizeLive } = require('../core/live');
 const { summarizeMonths, summarizeWeek } = require('../core/insights');
 const sounds = require('../core/sound');
 const { loadConfig, saveConfig, configPath, nodHome, POSITIONS, THEMES } = require('../core/config');
@@ -365,8 +366,14 @@ function rendererSettings() {
   };
 }
 
+function liveState() {
+  const status = stoppedSince ? 'Stopped' : serverError ? 'Unavailable' : config.ui.paused ? 'Paused' : 'Listening';
+  return { status, focus: config.ui.focus, rows: summarizeLive(controller.cards(), finished.cards()) };
+}
+
 /** Requests come first: an agent waits for those. */
 function pushState() {
+  if (preferences && !preferences.isDestroyed()) preferences.webContents.send('nod:live', liveState());
   send('nod:state', {
     cards: [...controller.cards(), ...finished.cards()],
     settings: rendererSettings(),
@@ -384,6 +391,7 @@ function wireIpc() {
   ipcMain.handle('nod:preferences', async (event, key, value) => {
     if (!preferences || event.sender !== preferences.webContents ||
         event.senderFrame !== preferences.webContents.mainFrame) throw new Error('Invalid settings window');
+    if (key === 'live') return liveState();
     if (key === 'insights') {
       const entries = history.readAll();
       return { enabled: history.enabled, months: summarizeMonths(entries), week: summarizeWeek(entries) };
@@ -602,13 +610,12 @@ function trayStatus() {
   if (stoppedSince) return { state: 'stopped', tooltip: `${brand.name}: all agents are stopped`, count: 0 };
   if (serverError) return { state: 'paused', tooltip: `${brand.name}: ${serverError}`, count: 0 };
   if (config.ui.paused) return { state: 'paused', tooltip: `${brand.name} is paused`, count: 0 };
-  const live = [...(controller?.cards() || []), ...(finished?.cards() || [])];
-  if (live.length) {
-    const counts = ['claude', 'codex'].map(agent => {
-      const own = live.filter(c => c.agent === agent);
-      const done = own.filter(c => c.kind === 'finished').length;
-      return own.length ? (agent === 'claude' ? 'Claude' : 'Codex') + ' · ' +
-        [own.length > done && (own.length - done) + ' waiting', done && done + ' finished'].filter(Boolean).join(', ') : '';
+  const live = summarizeLive(controller?.cards() || [], finished?.cards() || []);
+  if (live.some(row => row.waiting || row.finished)) {
+    const counts = live.map(({ agent, waiting, finished: done }) => {
+      const label = agent === 'claude' ? 'Claude' : 'Codex';
+      const parts = [waiting && waiting + ' waiting', done && done + ' finished'].filter(Boolean);
+      return parts.length ? label + ' · ' + parts.join(', ') : '';
     });
     return { state: count ? 'alert' : 'normal', tooltip: ['Nod Live', ...counts].filter(Boolean).join('\n'), count };
   }
@@ -665,6 +672,7 @@ function trayMenu() {
         preferences?.webContents.send('nod:focus', config.ui.focus);
       },
     },
+    { label: 'Nod Live', click: () => openSettings(false, 'live') },
     { label: 'History & rules…', click: () => panel.open() },
     ...(rules.error ? [{ label: "rules.json can't be read: asking about everything", click: () => panel.open() }] : []),
     {
@@ -727,8 +735,9 @@ async function saveRecap(bytes) {
 let preferences;
 const supportsLogin = app.isPackaged && process.platform !== 'linux';
 
-function openSettings(welcome = false) {
+function openSettings(welcome = false, page = '') {
   if (preferences) {
+    if (page === 'live') preferences.webContents.send('nod:open-live');
     preferences.show();
     preferences.focus();
     return;
@@ -745,7 +754,7 @@ function openSettings(welcome = false) {
   const window = preferences;
   window.once('ready-to-show', () => { if (!window.isDestroyed()) window.show(); });
   window.once('closed', () => { preferences = null; });
-  window.loadFile(path.join(__dirname, '../renderer/settings.html'), { hash: welcome ? 'welcome' : '' });
+  window.loadFile(path.join(__dirname, '../renderer/settings.html'), { hash: welcome ? 'welcome' : page });
 }
 
 function settingsState() {

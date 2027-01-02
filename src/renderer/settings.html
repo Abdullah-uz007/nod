@@ -15,6 +15,9 @@
     <button data-page="cards">
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14M3 7h18v13H3zM7 11h6M7 15h3"/></svg>
       Cards</button>
+    <button data-page="live">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
+      Nod Live</button>
     <button data-page="sound">
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg>
       Sound</button>
@@ -54,6 +57,34 @@
         <label>Smart reminders<select id="reminders"></select></label>
         <label>Finished card<select id="finishedAfterSec"></select></label>
       </div>
+    </section>
+    <section id="live" hidden>
+      <div class="live-head"><h1>Nod Live</h1><span id="liveStatus" role="status">Connecting</span></div>
+      <div class="live-hero">
+        <small>Permission queue</small>
+        <strong id="liveHeadline" aria-live="polite">Checking requests…</strong>
+        <span id="liveHint"></span>
+      </div>
+      <h2>By agent</h2>
+      <div class="live-agents">
+        <article aria-label="Claude Code">
+          <h3>Claude Code</h3>
+          <div class="live-numbers">
+            <div><strong id="claudeWaiting">—</strong><small>Waiting</small></div>
+            <div><strong id="claudeDone">—</strong><small>Finished</small></div>
+          </div>
+          <span id="claudeAge"></span>
+        </article>
+        <article aria-label="Codex">
+          <h3>Codex</h3>
+          <div class="live-numbers">
+            <div><strong id="codexWaiting">—</strong><small>Waiting</small></div>
+            <div><strong id="codexDone">—</strong><small>Finished</small></div>
+          </div>
+          <span id="codexAge"></span>
+        </article>
+      </div>
+      <p>Counts reflect open cards. Finished cards leave this view when dismissed. Work outside Nod isn’t tracked.</p>
     </section>
     <section id="sound" hidden>
       <h1>Sound</h1>

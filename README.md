@@ -417,7 +417,8 @@ It keeps the latest 5,000 entries.
 Open **Settings** from Nod's tray icon. Changes save automatically.
 
 - **Cards** shows a sample card. Choose a theme, position and accent color, or click **Default** to reset the accent. Nod adjusts the shade for contrast. Cards ease in and out, following your system's reduced motion preference.
-- **Nod Live** shows waiting requests and visible finished cards by agent in the tray tooltip.
+- **Nod Live** opens from the tray or Settings. Check each agent’s waiting requests, oldest wait and open
+  finished cards. The tray tooltip shows counts at a glance. Answer requests on the floating card.
 - **Nod Island** in Settings → Cards keeps a small floating button between requests. Click it for Settings.
 - **Command Translator** in Cards adds a plain-English explanation to new cards for recognized commands.
   Always review the original command. Compound commands and unknown flags are left unexplained.
