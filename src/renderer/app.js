@@ -549,9 +549,10 @@
     const label = island.hidden ? stoppedBox : island;
     const height = showing || !label.hidden ? Math.ceil(document.body.getBoundingClientRect().height) : 0;
     const width = Math.ceil(showing ? CARD_WIDTH : label.getBoundingClientRect().width) + 2 * ROOM;
-    if (`${width}x${height}` !== lastSize) {
-      lastSize = `${width}x${height}`;
-      api.reportSize({ width, height });
+    const size = `${width}x${height}-${island.hidden}`;
+    if (size !== lastSize) {
+      lastSize = size;
+      api.reportSize({ width, height, idle: !island.hidden });
     }
   }
 

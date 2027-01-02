@@ -81,6 +81,7 @@ let visible = false;
 let lastHeight = 0;
 let lastWidth = WINDOW_WIDTH;
 let displayId = null;
+let showingIsland = false;
 let serverError = null;
 let shortcuts = { allow: false, deny: false };
 let writingOn = null; // the card you're writing on
@@ -261,7 +262,13 @@ function hideWindow() {
 }
 
 /** The page reports the room it needs. A height of 0 means it has nothing to show. */
-function onSize({ width, height }) {
+function onSize({ width, height, idle }) {
+  // The pill keeps the window visible between requests, bypassing hideWindow and showWindow.
+  if (visible && idle && !showingIsland) returnKeyboard();
+  if (visible && !idle && showingIsland && height > 0) {
+    displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;
+  }
+  showingIsland = idle;
   if (!(height > 0)) {
     lastHeight = 0;
     hideWindow();
@@ -400,7 +407,9 @@ function wireIpc() {
     pushState();
   });
   ipcMain.on('nod:size', (event, size) => {
-    if (fromCard(event)) onSize({ width: Number(size?.width), height: Number(size?.height) });
+    if (fromCard(event)) {
+      onSize({ width: Number(size?.width), height: Number(size?.height), idle: size?.idle === true });
+    }
   });
   ipcMain.on('nod:settings', (event) => {
     if (fromCard(event)) openSettings();
@@ -527,6 +536,7 @@ function setPaused(paused) {
     controller.releaseAll();
     finished.clear();
   }
+  pushState();
   tray.refresh();
 }
 
@@ -782,7 +792,6 @@ async function changeSetting(key, value) {
     case 'translate':
     case 'island':
       if (typeof value === 'boolean') setUi({ [key]: value });
-      tray.refresh();
       break;
     case 'claudeSound':
     case 'codexSound':

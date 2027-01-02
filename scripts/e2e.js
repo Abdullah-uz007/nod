@@ -610,6 +610,10 @@ async function main() {
       await prefs.eval("$('reminders').value = 'quiet'; $('reminders').onchange(); pending");
       assert.equal(await main.eval('nodDebug.settingsState().ui.codexSound'), 'mmhm');
       await cdp.waitFor("!document.querySelector('#island').hidden", 'island while idle');
+      await main.eval("nodDebug.click('Pause cards')");
+      await cdp.waitFor("document.querySelector('#island').hidden", 'island to hide on pause');
+      await main.eval("nodDebug.click('Resume cards')");
+      await cdp.waitFor("!document.querySelector('#island').hidden", 'island on resume');
       const probe = request(port, token, { route: '/v1/hooks/codex', body: codexShell('git status') });
       await cdp.waitFor(topCard('.translation'), 'command explanation');
       assert.ok(await cdp.eval("document.querySelector('#island').hidden"));
