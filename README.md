@@ -421,7 +421,9 @@ Open **Settings** from Nod's tray icon. Changes save automatically.
   finished cards. The tray tooltip shows counts at a glance. Answer requests on the floating card.
 - **Nod Island** in Settings → Cards expands from a floating pill into a permission card. Hover or focus
   the pill to see the last card time for Claude Code and Codex since enabling it this session. Click for Settings.
-  The waiting count excludes finished cards. Island respects reduced motion.
+  Drag the idle pill to move it. Choose a Position preset to reset it. **Hide when idle** hides it after five
+  seconds and brings it back for new requests. The count excludes finished cards. A brief check or cross
+  confirms your decision. Island respects reduced motion and never changes approval timing.
 - **Command Translator** in Cards adds a plain-English explanation to new cards for recognized commands.
   Always review the original command. Compound commands and unknown flags are left unexplained.
 - **Focus mode** in Settings → Sound quiets routine sounds and rule notifications. Requests still appear.

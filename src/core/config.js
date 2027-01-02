@@ -42,6 +42,8 @@ function defaults(platform = process.platform) {
       soundName: null,
       focus: false,
       island: false,
+      islandAutoHide: false,
+      islandAnchor: null,
       translate: false,
       claudeSound: 'default',
       codexSound: 'default',
@@ -89,6 +91,9 @@ function sanitize(raw, platform) {
         ? ui.sound : base.ui.sound,
       focus: ui.focus === true,
       island: ui.island === true,
+      islandAutoHide: ui.islandAutoHide === true,
+      islandAnchor: Array.isArray(ui.islandAnchor) && ui.islandAnchor.length === 2 &&
+        ui.islandAnchor.every(v => Number.isFinite(v) && v >= 0 && v <= 1) ? ui.islandAnchor : null,
       translate: ui.translate === true,
       claudeSound: agentSound(ui.claudeSound),
       codexSound: agentSound(ui.codexSound),

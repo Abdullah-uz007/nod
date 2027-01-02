@@ -1861,18 +1861,16 @@ body.from-top:has(.card, .toast) .stopped {
   .island-enabled :is(.unfold, .fold, #island.peek) {
     --dx: calc(100% - var(--start-width, var(--pill-width)));
     --dy: calc(100% - var(--start-height, var(--pill-height)));
-    --left: var(--dx);
-    --right: 0px;
-    --top: var(--dy);
-    --bottom: 0px;
+    --left: calc(var(--dx) * var(--anchor-x, var(--default-x, 1)));
+    --right: calc(var(--dx) - var(--left));
+    --top: calc(var(--dy) * var(--anchor-y, var(--default-y, 1)));
+    --bottom: calc(var(--dy) - var(--top));
   }
   .island-enabled.centered :is(.unfold, .fold, #island.peek) {
-    --left: calc(var(--dx) / 2);
-    --right: var(--left);
+    --default-x: 0.5;
   }
   .island-enabled.from-top :is(.unfold, .fold, #island.peek) {
-    --top: 0px;
-    --bottom: var(--dy);
+    --default-y: 0;
   }
   @keyframes open-island {
     from { clip-path: inset(var(--top) var(--right) var(--bottom) var(--left) round 24px); }
@@ -1881,11 +1879,38 @@ body.from-top:has(.card, .toast) .stopped {
   @keyframes reveal-island { from { opacity: 0; } to { opacity: 1; } }
   #island.peek { animation: open-island 240ms cubic-bezier(.18,.8,.24,1); }
   .peek #island-activity { animation: reveal-island 160ms 70ms backwards; }
-  .card.entering.unfold { animation: open-island 330ms cubic-bezier(.18,.8,.24,1); }
+  .card.entering.unfold { animation: open-island 360ms cubic-bezier(.19,.91,.25,1.04); }
+  .island-enabled .card.waiting:not(.finished)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--agent-rim, var(--agent));
+    border-radius: inherit;
+    pointer-events: none;
+    animation: waiting-rim 3.6s ease-in-out infinite;
+  }
+  @keyframes waiting-rim { 0%, 100% { opacity: 0.12; } 50% { opacity: 0.52; } }
   .card.unfold > :is(.head, .body, .actions, .links) { animation: reveal-island 190ms 80ms backwards; }
   .card.leaving.fold { animation: open-island 230ms cubic-bezier(.18,.8,.24,1) reverse forwards; }
   .card.fold > :is(.head, .body, .actions, .links, .outcome) { animation: reveal-island 120ms reverse forwards; }
 }
+#island.dragging { cursor: grabbing; }
+#island:not([hidden]):hover { border-color: color-mix(in srgb, var(--primary) 48%, transparent); }
+#island-mode { display: inline-flex; align-items: center; gap: 4px; }
+#island[data-result=ok] #island-mode { color: var(--ok); }
+#island[data-result=deny] #island-mode { color: var(--danger); }
+#island[data-result] .wave { display: none; }
+.island-enabled .card {
+  box-shadow: var(--shadow), 0 2px 14px color-mix(in srgb, var(--agent) 21%, transparent);
+}
+.card[data-risk='danger'] { --agent-rim: var(--danger); }
+.card .head {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--agent) 15%, transparent), transparent 85%);
+}
+.card .counter.pending-count { font-variant-numeric: tabular-nums; }
+.card .detail, .card .risk { border-radius: 12px; }
+.card .btn-deny:hover { background: var(--danger-bg); color: var(--danger); }
+.card .btn:focus-visible { outline-offset: 1px; }
 .translation {
   padding: 8px 12px;
   font: 13px/1.45 var(--font);

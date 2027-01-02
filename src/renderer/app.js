@@ -10,24 +10,82 @@
   const islandMode = document.getElementById('island-mode');
   const lastCard = { claude: document.getElementById('last-claude'), codex: document.getElementById('last-codex') };
   let peekTimer;
+  let drag = null;
+  let moved = false;
+  let sleepTimer;
+  let sleeping = false;
+  let receiptTimer;
+  function wakeIsland() {
+    clearTimeout(sleepTimer);
+    sleepTimer = null;
+    sleeping = false;
+  }
+  function scheduleHide() {
+    if (!settings.islandAutoHide || sleepTimer || drag || island.matches(':hover, :focus-visible')) return;
+    sleepTimer = setTimeout(() => {
+      sleepTimer = null;
+      if (island.hidden || drag || island.matches(':hover, :focus-visible')) return;
+      sleeping = true;
+      report();
+    }, 5000);
+  }
+  function showReceipt(outcome) {
+    const label = { allowed: 'Allowed', always: 'Always allowed', denied: 'Denied', answered: 'Sent' }[outcome];
+    if (!label || island.hidden) return;
+    const deny = outcome === 'denied';
+    island.dataset.result = deny ? 'deny' : 'ok';
+    islandMode.replaceChildren(icon(deny ? 'x' : 'check', 15), document.createTextNode(label));
+    clearTimeout(receiptTimer);
+    receiptTimer = setTimeout(() => {
+      delete island.dataset.result;
+      report();
+    }, 1550);
+  }
+  island.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    clearTimeout(peekTimer);
+    wakeIsland();
+    moved = false;
+    drag = { id: event.pointerId, x: event.screenX, y: event.screenY };
+    island.setPointerCapture(event.pointerId);
+    api.dragIsland('start');
+  };
+  island.onpointermove = event => {
+    if (drag?.id !== event.pointerId) return;
+    if (!moved && Math.hypot(event.screenX - drag.x, event.screenY - drag.y) < 5) return;
+    moved = true;
+    island.classList.add('dragging');
+    api.dragIsland('move');
+  };
+  function endDrag(phase) {
+    if (!drag) return;
+    drag = null;
+    island.classList.remove('dragging');
+    api.dragIsland(phase);
+    if (!island.hidden) scheduleHide();
+  }
+  island.onpointerup = () => endDrag('end');
+  island.onlostpointercapture = () => endDrag('cancel');
   function peek(open) {
     clearTimeout(peekTimer);
-    if (island.hidden || island.classList.contains('peek') === open) return;
+    if (drag || island.hidden || island.classList.contains('peek') === open) return;
     island.classList.toggle('peek', open);
     report();
   }
   island.addEventListener('pointerenter', () => {
+    wakeIsland();
     clearTimeout(peekTimer);
     peekTimer = setTimeout(() => peek(true), 220);
   });
   island.addEventListener('pointerleave', () => {
+    if (!island.hidden) scheduleHide();
     clearTimeout(peekTimer);
     peekTimer = setTimeout(() => peek(island.matches(':focus-visible')), 140);
   });
   island.onfocus = () => { if (island.matches(':focus-visible')) peek(true); };
-  island.onblur = () => peek(false);
+  island.onblur = () => { peek(false); scheduleHide(); };
   island.onkeydown = event => { if (event.key === 'Escape') peek(false); };
-  island.onclick = () => api.settings();
+  island.onclick = event => { if (!moved || event.detail === 0) api.settings(); };
   const stack = document.getElementById('stack');
   const live = document.getElementById('live');
   const toastBox = document.getElementById('toasts');
@@ -566,12 +624,17 @@
 
   function report() {
     const showing = stack.querySelector('.card') || toastBox.querySelector('.toast');
-    island.hidden = Boolean(!settings.island || settings.capture || showing || !stoppedBox.hidden);
+    if (!settings.islandAutoHide || !settings.island || showing || !stoppedBox.hidden) wakeIsland();
+    island.hidden = Boolean(sleeping || !settings.island || settings.capture || showing || !stoppedBox.hidden);
     if (island.hidden) {
       clearTimeout(peekTimer);
       island.classList.remove('peek');
+      endDrag('cancel');
+      clearTimeout(receiptTimer);
+      delete island.dataset.result;
     } else {
-      islandMode.textContent = settings.focus ? 'Focus mode' : 'Listening';
+      scheduleHide();
+      if (!island.dataset.result) islandMode.textContent = settings.focus ? 'Focus mode' : 'Listening';
     }
     const label = island.hidden ? stoppedBox : island;
     const height = showing || !label.hidden ? Math.ceil(document.body.getBoundingClientRect().height) : 0;
@@ -608,10 +671,12 @@
     if (current) current.remove();
     const node = buildCard(top, cards.length);
     if (!settings.capture) node.classList.add('entering', 'waiting');
-    if (!island.hidden && !behind && settings.island) {
+    if ((!island.hidden || sleeping) && !behind && settings.island && !settings.capture) {
       node.classList.add('unfold');
-      node.style.setProperty('--start-width', island.offsetWidth + 'px');
-      node.style.setProperty('--start-height', island.offsetHeight + 'px');
+      if (!island.hidden) {
+        node.style.setProperty('--start-width', island.offsetWidth + 'px');
+        node.style.setProperty('--start-height', island.offsetHeight + 'px');
+      }
     }
     stack.prepend(node);
     shownId = top.id;
@@ -654,6 +719,11 @@
     document.body.classList.toggle('island-enabled', Boolean(settings.island && !settings.capture));
     document.body.classList.toggle('from-top', String(settings.position).startsWith('top'));
     document.body.classList.toggle('centered', String(settings.position).endsWith('center'));
+    const anchor = settings.island && settings.islandAnchor;
+    for (const [i, name] of ['--anchor-x', '--anchor-y'].entries()) {
+      if (anchor) document.body.style.setProperty(name, anchor[i]);
+      else document.body.style.removeProperty(name);
+    }
     if (settings.room) document.body.style.setProperty('--room', `${settings.room}px`);
     const next = Array.isArray(state.cards) ? state.cards : [];
     const fresh = next.filter((c) => !seen.has(c.id));
@@ -674,7 +744,13 @@
     if (fresh.length && !settings.capture) {
       const c = fresh[fresh.length - 1];
       const done = c.kind === 'finished';
-      chime(fresh.some((card) => card.risk.level === 'danger') ? 'danger' : done ? 'finished' : 'request', null, null, c.agent);
+      const kind = fresh.some(card => card.risk.level === 'danger') ? 'danger' : done ? 'finished' : 'request';
+      // Align the chime with the first painted frame, without delaying arming or a decision.
+      if (settings.island && shownId === c.id && !settings.soundQuiet) {
+        requestAnimationFrame(() => {
+          if (!busy && shownId === c.id) chime(kind, null, null, c.agent);
+        });
+      } else chime(kind, null, null, c.agent);
       announce(`${c.agentName} ${done ? '' : 'wants to '}${lowerFirst(c.title)}${c.project ? ` in ${c.project}` : ''}.`);
     }
   }
@@ -712,6 +788,7 @@
       const state = pendingState || next;
       pendingState = null;
       applyState(state);
+      if (!state.cards.length) showReceipt(node.dataset.result);
     }, 240);
   }
 
@@ -720,6 +797,7 @@
     if (!node || node.dataset.id !== id) return;
     busy = true;
     clearTimeout(armTimer);
+    node.dataset.result = outcome;
     const spec = OUTCOMES[outcome] || OUTCOMES.elsewhere;
     const agentName = node.dataset.agentName || 'the agent';
     const box = node.querySelector('.outcome');
