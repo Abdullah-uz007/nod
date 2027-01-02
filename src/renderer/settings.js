@@ -22,9 +22,14 @@ function applyAccent(value) {
   root.style.setProperty('--accent', value || 'transparent');
 }
 
+window.preferences.onFocus(enabled => { $('focus').checked = enabled; });
+
 function displayVolume() {
   document.querySelector('output').textContent = $('volume').value + '%';
   $('preview').disabled = $('soundChoice').value === 'off' || $('volume').value === '0';
+  for (const agent of ['claude', 'codex']) {
+    $(agent + 'Preview').disabled = $('preview').disabled || $(agent + 'Sound').value === 'off';
+  }
 }
 
 function render(state) {
@@ -98,6 +103,7 @@ for (const id of ['choose', 'file', 'demo', 'preview']) {
   $(id).onclick = () => request(id);
 }
 for (const agent of ['claude', 'codex']) {
+  $(agent + 'Preview').onclick = () => request('preview', agent);
   $(agent).onclick = () => {
     $(agent).disabled = true;
     request('connect', agent);

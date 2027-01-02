@@ -422,7 +422,7 @@ Open **Settings** from Nod's tray icon. Changes save automatically.
 - **Command Translator** in Cards adds a plain-English explanation to new cards for recognized commands.
   Always review the original command. Compound commands and unknown flags are left unexplained.
 - **Focus mode** in Settings → Sound quiets routine sounds and rule notifications. Requests still appear.
-  Choose separate request sounds for Claude Code and Codex. Global Off also silences warnings.
+  Toggle Focus from the tray. Choose and preview separate request sounds for Claude Code and Codex. Global Off also silences warnings.
 - **Nod Recap** in Insights summarizes seven local calendar days of recorded activity, including rule decisions.
 - **Smart reminders** in Settings → Cards can highlight a waiting request after 30 seconds and chime at 2 minutes or at both 2 and 5 minutes. Off by default. Sound Off keeps highlights silent.
 - **Sound** includes a volume slider for all cards. Use **Preview** to hear the selected request sound at that volume.

@@ -633,6 +633,15 @@ async function main() {
       await prefs.eval("$('volume').value = 37; $('volume').onchange(); pending");
       assert.equal(await main.eval('nodDebug.settingsState().ui.volume'), 37);
       await prefs.eval("$('soundChoice').value = 'mmhm'; $('soundChoice').onchange(); pending");
+      await main.eval("nodDebug.click('Focus mode')");
+      await prefs.waitFor("$('focus').checked", 'tray focus on');
+      await prefs.eval("$('claudeSound').value = 'off'; $('claudeSound').onchange(); pending");
+      assert.ok(await prefs.eval("$('claudePreview').disabled && !$('codexPreview').disabled"));
+      await prefs.eval("$('codexPreview').click(); pending");
+      assert.equal(await prefs.eval("$('status').textContent"), 'Preview played');
+      await prefs.eval("$('claudeSound').value = 'default'; $('claudeSound').onchange(); pending");
+      await main.eval("nodDebug.click('Focus mode')");
+      await prefs.waitFor("!$('focus').checked", 'tray focus off');
       await prefs.eval("$('preview').click(); pending");
       assert.equal(await prefs.eval("$('status').textContent"), 'Preview played');
       await prefs.eval("$('soundChoice').value = 'off'; $('soundChoice').onchange(); pending");

@@ -656,6 +656,15 @@ function trayMenu() {
       click: () => stopEverything(!stopped),
     },
     { type: 'separator' },
+    {
+      label: 'Focus mode', type: 'checkbox', checked: config.ui.focus,
+      click: () => {
+        setUi({ focus: !config.ui.focus });
+        pushState();
+        tray.refresh();
+        preferences?.webContents.send('nod:focus', config.ui.focus);
+      },
+    },
     { label: 'History & rules…', click: () => panel.open() },
     ...(rules.error ? [{ label: "rules.json can't be read: asking about everything", click: () => panel.open() }] : []),
     {
@@ -812,9 +821,14 @@ async function changeSetting(key, value) {
       pushState();
       if (value !== 'off') await trySound(value);
       break;
-    case 'preview':
-      if (config.ui.sound !== 'off' && await trySound(config.ui.sound) !== 'ok') throw new Error('Preview failed');
+    case 'preview': {
+      const ui = config.ui;
+      const choice = value === 'claude' ? ui.claudeSound : value === 'codex' ? ui.codexSound : 'default';
+      const sound = choice === 'default' ? ui.sound : choice;
+      if (ui.sound === 'off' || sound === 'off' || !ui.volume) return;
+      if (await trySound(sound) !== 'ok') throw new Error('Preview failed');
       break;
+    }
     case 'choose': await chooseSound(); break;
     case 'file': shell.showItemInFolder(configPath()); break;
     case 'demo':

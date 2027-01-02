@@ -400,7 +400,7 @@ Nod Wrapped renders those counters to a local 1080 × 1350 canvas. Save PNG open
 It does not infer whether an agent is running. When enabled, Island reuses the card window at its
 measured idle size and yields to cards, rule notices and the stop label. Its only action opens Settings.
 Focus mode suppresses routine chimes, audible reminders and rule notices. Warnings keep their chime
-unless muted globally. Per-agent request choices override the default clip but never global mute.
+unless muted globally. The tray toggles Focus and updates open Settings. Explicit previews use the selected agent sound even during Focus. Per-agent request choices override the default clip but never global mute.
 The translator matches a small list of entire command strings locally. Explanations are display-only
 and never change the risk label, rules, decision, command or timeout.
 
