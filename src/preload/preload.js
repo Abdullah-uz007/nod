@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('nod', {
   shown(id) {
     ipcRenderer.send('nod:shown', String(id));
   },
+  dragIsland(phase) { ipcRenderer.send('nod:island-drag', phase); },
   settings() { ipcRenderer.send('nod:settings'); },
   reportSize({ width, height, idle }) {
     ipcRenderer.send('nod:size', {

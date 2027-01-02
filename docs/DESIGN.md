@@ -400,11 +400,22 @@ Nod Wrapped renders those counters to a local 1080 × 1350 canvas. Save PNG open
 The main process sends only per-agent counts, oldest request timestamps, Focus and listener status to the
 Live view. A local timer updates elapsed time while the page has pending requests. No history is required.
 It does not infer whether an agent is running. When enabled, Island reuses the card window at its
-measured idle size and yields to cards, rule notices and the stop label. Its only action opens Settings.
+measured idle size and yields to cards, rule notices and the stop label. Clicking opens Settings. Dragging the idle pill moves it within the current work area.
+The main process reads cursor positions and saves a bounded, relative anchor on release. A preset
+clears that anchor. Optional auto-hide applies after five idle seconds, never while a card is visible.
+The pill shows a local last-card time per agent on hover or keyboard focus. No command text is retained.
+Island animates the clip of the full-size card from the selected screen edge, without delaying the
+shown event or changing the arming timer. Queued cards replace one another without folding back to
+idle. Finished cards do not count toward the waiting badge. Reduced motion skips the morph, wave and animated waiting border.
+The request sound starts with the opening frame. On return to idle a brief result reflects the
+delivered outcome. No click on the pill makes a decision.
 Focus mode suppresses routine chimes, audible reminders and rule notices. Warnings keep their chime
 unless muted globally. The tray toggles Focus and updates open Settings. Explicit previews use the selected agent sound even during Focus. Per-agent request choices override the default clip but never global mute.
 The translator matches a small list of entire command strings locally. Explanations are display-only
 and never change the risk label, rules, decision, command or timeout.
+
+**History filters.** Totals describe the full local history. The separate search result count
+describes matching entries and notes when the list is capped at 500. Reset filters never writes history.
 
 **Nod Recap.** Insights computes seven local calendar days ending today from the same history as
 monthly summaries. Allowed and denied include rules. Other covers remaining recorded outcomes.

@@ -610,6 +610,29 @@ async function main() {
       await prefs.eval("$('reminders').value = 'quiet'; $('reminders').onchange(); pending");
       assert.equal(await main.eval('nodDebug.settingsState().ui.codexSound'), 'mmhm');
       await cdp.waitFor("!document.querySelector('#island').hidden", 'island while idle');
+      const moveIsland = (x, y) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      await moveIsland(0, 0);
+      await moveIsland(65, 30);
+      await cdp.waitFor("document.querySelector('#island.peek')", 'hover activity');
+      assert.equal(await cdp.eval("document.querySelector('#last-codex').textContent"), 'No cards yet');
+      await moveIsland(0, 0);
+      await cdp.waitFor("!document.querySelector('#island.peek')", 'pill to shrink');
+      await prefs.eval("$('palette').children[2].click(); pending");
+      assert.equal(await main.eval('nodDebug.settingsState().ui.accent'), '#138078');
+      await prefs.eval("$('reset').click(); pending");
+      await moveIsland(60, 30);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1,
+        x: 60, y: 30, clickCount: 1 });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: 40, y: 34 });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', x: 40, y: 34, clickCount: 1 });
+      await prefs.waitFor("$('position').value === 'custom'", 'custom position after dragging');
+      await prefs.eval("$('position').value = 'bottom-right'; $('position').onchange(); pending");
+      assert.equal(await main.eval('nodDebug.settingsState().ui.islandAnchor'), null);
+      await moveIsland(0, 0);
+      await prefs.eval("$('islandAutoHide').click(); pending");
+      await cdp.waitFor("document.querySelector('#island').hidden", 'auto-hide while idle', 9000);
+      await prefs.eval("$('islandAutoHide').click(); pending");
+      await cdp.waitFor("!document.querySelector('#island').hidden", 'disable auto-hide');
       await main.eval("nodDebug.click('Nod Live')");
       await prefs.waitFor("!$('live').hidden && $('liveHeadline').textContent === 'Queue clear'", 'live view');
       assert.match(await prefs.eval("$('liveStatus').textContent"), /Focus/);
@@ -620,6 +643,8 @@ async function main() {
       await cdp.waitFor("!document.querySelector('#island').hidden", 'island on resume');
       const probe = request(port, token, { route: '/v1/hooks/codex', body: codexShell('git status') });
       await cdp.waitFor(topCard('.translation'), 'command explanation');
+      assert.equal(await cdp.eval("document.querySelector('.pending-count').textContent"), '1 waiting');
+      assert.ok(await cdp.eval("document.querySelector('.card.unfold') !== null"));
       await prefs.waitFor("$('codexWaiting').textContent === '1'", 'live Codex count');
       assert.match(await prefs.eval("$('codexAge').textContent"), /Oldest wait/);
       assert.equal(await prefs.eval("$('claudeWaiting').textContent"), '0');
@@ -629,6 +654,10 @@ async function main() {
       assert.equal((await probe).body, '');
       await cdp.waitFor("!document.querySelector('#island').hidden", 'island after handback');
       await prefs.waitFor("$('codexWaiting').textContent === '0'", 'live handback');
+      assert.match(await cdp.eval("document.querySelector('#last-codex').textContent"), /^Last card/);
+      await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      assert.equal(await cdp.eval("getComputedStyle(document.querySelector('.wave i')).animationName"), 'none');
+      await cdp.send('Emulation.setEmulatedMedia', { features: [] });
       await prefs.eval("document.querySelector('[data-page=cards]').click(); pending");
       await prefs.eval("$('island').click(); pending");
       await prefs.eval("$('focus').click(); pending");
@@ -1069,6 +1098,14 @@ async function main() {
       // A new window is a new process, and that can take seconds to start on a busy computer.
       await panel.waitFor(`document.querySelectorAll('#history-list .row').length >= 8`, 'the history rows', 15000);
       await panel.waitFor(`document.querySelector('#chain')?.textContent.includes('passed')`, 'the tamper check');
+      await panel.eval(`(() => {
+        const input = document.querySelector('#search');
+        input.value = 'no-such-request-7ab13';
+        input.dispatchEvent(new Event('input'));
+      })()`);
+      assert.equal(await panel.eval("document.querySelector('#match-count').textContent"), '0 results');
+      await panel.eval("document.querySelector('#reset-search').click()");
+      assert.ok(await panel.eval("document.querySelectorAll('#history-list .row').length >= 8"));
       const [passedOn, answered, ruleButtons] = await panel.eval(`(() => {
         const rows = [...document.querySelectorAll('.row')].filter((r) => r.querySelector('.kind').textContent === 'Ask 3 questions');
         return [...rows.map((r) => r.querySelector('.subject').textContent), rows.filter((r) => r.querySelector('.actions')).length];

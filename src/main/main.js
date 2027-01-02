@@ -32,7 +32,7 @@ const { Controller, ARM_MS } = require('../core/controller');
 const { followAnswer } = require('../core/transcript');
 const { Finished } = require('../core/finished');
 const { span } = require('../core/finish');
-const { cardBounds, WINDOW_WIDTH } = require('../core/layout');
+const { cardBounds, islandAnchor, WINDOW_WIDTH } = require('../core/layout');
 const { keyLabel } = require('../core/keys');
 const { demoPayloads, demoFinish, isDemo } = require('../core/demo');
 const { RuleStore, rulesPath } = require('../core/rules');
@@ -83,6 +83,7 @@ let lastHeight = 0;
 let lastWidth = WINDOW_WIDTH;
 let displayId = null;
 let showingIsland = false;
+let islandDrag = null;
 let serverError = null;
 let shortcuts = { allow: false, deny: false };
 let writingOn = null; // the card you're writing on
@@ -220,7 +221,10 @@ function displayById(id) {
 
 function placeWindow(display = displayById(displayId)) {
   if (!win || !lastHeight) return;
-  const bounds = cardBounds({ position: config.ui.position, workArea: display.workArea, height: lastHeight, width: lastWidth });
+  const bounds = cardBounds({
+    position: config.ui.position, workArea: display.workArea, height: lastHeight, width: lastWidth,
+    anchor: config.ui.island ? islandDrag?.anchor || config.ui.islandAnchor : null,
+  });
   win.setBounds(bounds, false);
   log('bounds', JSON.stringify(bounds), 'scale', display.scaleFactor);
 }
@@ -269,6 +273,7 @@ function onSize({ width, height, idle }) {
   if (visible && !idle && showingIsland && height > 0) {
     displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;
   }
+  if (!idle) islandDrag = null;
   showingIsland = idle;
   if (!(height > 0)) {
     lastHeight = 0;
@@ -347,6 +352,8 @@ function rendererSettings() {
   return {
     position: config.ui.position,
     focus: config.ui.focus,
+    islandAutoHide: config.ui.islandAutoHide,
+    islandAnchor: config.ui.islandAnchor,
     island: config.ui.island && !serverError && !config.ui.paused,
     translate: config.ui.translate,
     claudeSound: config.ui.claudeSound,
@@ -417,6 +424,27 @@ function wireIpc() {
   ipcMain.on('nod:size', (event, size) => {
     if (fromCard(event)) {
       onSize({ width: Number(size?.width), height: Number(size?.height), idle: size?.idle === true });
+    }
+  });
+  ipcMain.on('nod:island-drag', (event, phase) => {
+    if (!fromCard(event) || !visible || !showingIsland || !config.ui.island || controller.size) return;
+    const point = screen.getCursorScreenPoint();
+    if (phase === 'start') {
+      islandDrag = { point, bounds: win.getBounds() };
+    } else if (islandDrag && phase === 'move') {
+      const { point: start, bounds } = islandDrag;
+      const display = displayById(displayId);
+      islandDrag.anchor = islandAnchor(display.workArea, bounds, point.x - start.x, point.y - start.y);
+      placeWindow(display);
+    } else if (islandDrag && (phase === 'end' || phase === 'cancel')) {
+      const { anchor } = islandDrag;
+      islandDrag = null;
+      if (phase === 'end' && anchor) {
+        setUi({ islandAnchor: anchor });
+        preferences?.webContents.send('nod:position-changed');
+        pushState();
+      }
+      placeWindow();
     }
   });
   ipcMain.on('nod:settings', (event) => {
@@ -554,7 +582,8 @@ function setFinishedAfter(sec) {
 }
 
 function setPosition(position) {
-  setUi({ position });
+  islandDrag = null;
+  setUi({ position, islandAnchor: null });
   if (visible) placeWindow();
   pushState();
 }
@@ -808,8 +837,12 @@ async function changeSetting(key, value) {
       break;
     case 'focus':
     case 'translate':
+    case 'islandAutoHide':
     case 'island':
-      if (typeof value === 'boolean') setUi({ [key]: value });
+      if (typeof value === 'boolean') {
+        setUi({ [key]: value });
+        if (key === 'island' && visible) placeWindow();
+      }
       break;
     case 'claudeSound':
     case 'codexSound':

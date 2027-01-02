@@ -72,6 +72,20 @@ function applyAccent(value) {
   root.style.setProperty('--accent', value || 'transparent');
 }
 
+window.preferences.onPositionChanged(() => request('read'));
+$('tryCard').onclick = () => request('demo');
+for (const [name, value] of Object.entries({
+  Indigo: '#606ada', Azure: '#2785da', Teal: '#138078', Plum: '#9257be', Rose: '#c45270',
+})) {
+  const swatch = document.createElement('button');
+  swatch.title = name;
+  swatch.setAttribute('aria-label', name);
+  swatch.style.backgroundColor = value;
+  swatch.dataset.color = value;
+  swatch.onclick = () => request('accent', value);
+  $('palette').append(swatch);
+}
+
 window.preferences.onFocus(enabled => { $('focus').checked = enabled; });
 
 function displayVolume() {
@@ -89,6 +103,20 @@ function render(state) {
     const entries = Array.isArray(choices) ? choices : Object.entries(choices);
     select.replaceChildren(...entries.map(([value, label]) => new Option(label, String(value))));
     select.value = String(ui[key]);
+  }
+  const custom = ui.island && ui.islandAnchor;
+  $('positionHint').hidden = !custom;
+  if (custom) {
+    const option = new Option('Custom', 'custom', true, true);
+    option.disabled = true;
+    $('position').prepend(option);
+    $('position').value = 'custom';
+  }
+  $('hideRow').hidden = !ui.island;
+  $('islandAutoHide').checked = ui.islandAutoHide;
+  $('tryCard').disabled = !state.demo;
+  for (const button of $('palette').children) {
+    button.setAttribute('aria-pressed', String(button.dataset.color === ui.accent?.toLowerCase()));
   }
   $('keys').textContent = state.keys;
   $('version').textContent = 'Nod ' + state.version;
@@ -146,7 +174,7 @@ for (const id of ['theme', 'position', 'accent', 'claudeSound', 'codexSound', 'r
     request(id === 'soundChoice' ? 'sound' : id, value);
   };
 }
-for (const id of ['focus', 'island', 'translate', 'shortcuts', 'ruleToasts', 'login']) {
+for (const id of ['focus', 'island', 'islandAutoHide', 'translate', 'shortcuts', 'ruleToasts', 'login']) {
   $(id).onchange = () => request(id, $(id).checked);
 }
 for (const id of ['choose', 'file', 'demo', 'preview']) {

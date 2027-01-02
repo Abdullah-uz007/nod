@@ -5,17 +5,17 @@
     sans-serif;
   --mono: ui-monospace, 'SF Mono', 'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono',
     monospace;
-  --bg: #111114;
-  --surface: #17171b;
-  --surface-2: #1e1e23;
+  --bg: #171820;
+  --surface: #23242f;
+  --surface-2: #292b38;
   --line: rgba(255, 255, 255, 0.075);
   --line-strong: rgba(255, 255, 255, 0.14);
   --text: #f4f4f6;
   --text-2: #a9a9b4;
-  --text-3: #6f6f7c;
+  --text-3: #a3aac0;
   --chip: rgba(255, 255, 255, 0.06);
   --chip-hover: rgba(255, 255, 255, 0.1);
-  --primary: #f4f4f6;
+  --primary: #b9c4ff;
   --on-primary: #0c0c0e;
   --ok: #4ade80;
   --ok-bg: rgba(74, 222, 128, 0.12);
@@ -31,17 +31,17 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #f6f6f8;
+    --bg: #f6f7fc;
     --surface: #ffffff;
     --surface-2: #f1f1f4;
     --line: rgba(16, 16, 24, 0.08);
     --line-strong: rgba(16, 16, 24, 0.16);
     --text: #111116;
     --text-2: #5d5d6b;
-    --text-3: #9b9ba8;
+    --text-3: #666f83;
     --chip: rgba(16, 16, 24, 0.05);
     --chip-hover: rgba(16, 16, 24, 0.09);
-    --primary: #111116;
+    --primary: #454fb7;
     --on-primary: #ffffff;
     --ok: #15803d;
     --ok-bg: rgba(21, 128, 61, 0.1);
@@ -124,8 +124,8 @@ code,
 
 h1 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 650;
+  font-size: 21px;
+  font-weight: 680;
   letter-spacing: -0.01em;
 }
 
@@ -328,11 +328,35 @@ input[type='search'] {
 }
 
 .stats {
-  margin: 14px 2px 6px;
-  color: var(--text-3);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 16px 0 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
   font-size: 12.5px;
 }
 
+.stat {
+  border-radius: 9px;
+  padding: 5px 10px;
+  background: var(--chip);
+}
+.stat:first-child { color: var(--text); font-weight: 650; }
+#matches:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  color: var(--text-2);
+}
+#reset-search { font-size: 12px; }
+.list, .rule-form { box-shadow: 0 3px 12px #16193b06; }
+.toolbar input[type=search] { flex: 1 1 165px; min-width: 120px; }
+.toolbar .spacer { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .row, .btn, .seg button { transition: background-color 140ms ease; }
+}
 .stats:empty {
   display: none;
 }
@@ -548,6 +572,7 @@ input[type='search'] {
 .empty {
   margin-top: 10px;
   padding: 44px 20px;
+  background: linear-gradient(125deg, var(--surface), var(--bg));
   border: 1px dashed var(--line-strong);
   border-radius: 12px;
   color: var(--text-2);

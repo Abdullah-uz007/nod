@@ -38,21 +38,31 @@
   </nav>
   <main>
     <section id="cards" hidden>
-      <h1>Cards</h1>
-      <div class="preview">
+      <div class="page-heading"><h1>Cards</h1><button id="tryCard">Try a demo</button></div>
+      <div class="preview" aria-label="Card preview">
         <article>
-          <small>Claude Code</small>
+          <small class="agent-name">Claude Code</small>
           <h2>Run the tests?</h2>
           <div class="actions"><span>Deny</span><span class="primary">Allow once</span></div>
         </article>
       </div>
       <div class="group">
         <label>Appearance<select id="theme"></select></label>
-        <label>Position<select id="position"></select></label>
+        <label><span>Position<small id="positionHint" hidden>Choose a preset to reset</small></span>
+          <select id="position"></select></label>
         <div class="row"><label for="accent">Accent color</label>
-          <div class="actions"><button id="reset">Default</button><input type="color" id="accent"></div>
+          <div class="actions"><div id="palette" role="group" aria-label="Accent presets"></div>
+            <input type="color" id="accent"><button id="reset">Reset</button></div>
         </div>
-        <label><span>Nod Island<small>Keep a floating pill between requests</small></span><input id="island" type="checkbox"></label>
+      </div>
+      <div class="group island-settings">
+        <label><span>Nod Island<small>Drag the pill to move it. Hover for activity.</small></span>
+          <input id="island" type="checkbox"></label>
+        <label id="hideRow" hidden><span>Hide when idle<small>After 5 seconds, until the next card</small></span>
+          <input id="islandAutoHide" type="checkbox"></label>
+      </div>
+      <h2>Requests and reminders</h2>
+      <div class="group">
         <label><span>Command Translator<small>Explain common commands on new cards</small></span><input id="translate" type="checkbox"></label>
         <label>Smart reminders<select id="reminders"></select></label>
         <label>Finished card<select id="finishedAfterSec"></select></label>
@@ -88,34 +98,40 @@
     </section>
     <section id="sound" hidden>
       <h1>Sound</h1>
-      <p>Choose what you hear when an agent asks for permission.</p>
+      <p>Set a default, then choose a different sound for each agent if you like.</p>
       <div class="group">
         <label><span>Focus mode<small>Quiet routine sounds and rule notifications</small></span><input id="focus" type="checkbox"></label>
         <label>Request sound<select id="soundChoice"></select></label>
         <div class="row"><button id="choose">Choose your own…</button><button class="primary" id="preview">▶ Preview</button></div>
+        <label>Volume<input id="volume" type="range" min="0" max="100"><output for="volume"></output></label>
+      </div>
+      <h2>By agent</h2>
+      <div class="group">
         <div class="agent-audio">
-          <label for="claudeSound">Claude Code</label>
+          <label class="agent-name" for="claudeSound">Claude Code</label>
           <select id="claudeSound"></select>
           <button id="claudePreview" aria-label="Preview Claude Code sound">▶ Preview</button>
         </div>
         <div class="agent-audio">
-          <label for="codexSound">Codex</label>
+          <label class="agent-name" for="codexSound">Codex</label>
           <select id="codexSound"></select>
           <button id="codexPreview" aria-label="Preview Codex sound">▶ Preview</button>
         </div>
-        <label>Volume<input id="volume" type="range" min="0" max="100"><output for="volume"></output></label>
       </div>
       <p>Choose a clip up to 3 seconds and 2 MB. Nod keeps a private copy on this computer.</p>
       <p>Focus mode keeps warnings audible. You can still preview sounds. Choose Off above to mute all sounds.</p>
     </section>
     <section id="general" hidden>
       <h1>General</h1>
+      <p>Choose how Nod behaves while you work.</p>
       <div class="group">
         <label><span>Keyboard shortcuts<small id="keys"></small></span><input id="shortcuts" type="checkbox"></label>
         <label>Show what rules decide<input id="ruleToasts" type="checkbox"></label>
         <label hidden>Open at login<input id="login" type="checkbox"></label>
       </div>
-      <button id="file">Show settings file</button>
+      <h2>Local settings</h2>
+      <div class="group"><div class="row"><span>Configuration<small>Saved on this computer</small></span>
+        <button id="file">Show settings file</button></div></div>
     </section>
     <section id="about" hidden>
       <div class="identity">
@@ -139,7 +155,7 @@
       </div>
       <p id="privacy"></p>
       <div id="weekly" hidden>
-        <div><h2>Nod Recap · Last 7 days</h2><span id="weekCounts"></span></div>
+        <div><h2>Nod Recap · Last 7 days</h2><small id="weekRange"></small><span id="weekCounts"></span></div>
         <div id="weekBars" role="img"></div>
       </div>
       <div id="empty" hidden>
@@ -197,12 +213,13 @@
     <section id="welcome" hidden>
       <h1>Welcome to Nod</h1>
       <p>Answer Claude Code and Codex right where you’re working. Find Nod in your system tray or menu bar anytime.</p>
+      <div class="setup-progress" aria-hidden="true"><i></i><i></i></div>
       <div id="connectStep">
         <h2>1 of 2 · Connect an agent</h2>
         <p>Choose an installed agent to review the permission hooks Nod will add. You can also try the demo first.</p>
         <div class="group">
-          <div class="row">Claude Code<button id="claude"></button></div>
-          <div class="row">Codex<button id="codex"></button></div>
+          <div class="row"><span class="agent-name">Claude Code</span><button id="claude"></button></div>
+          <div class="row"><span class="agent-name">Codex</span><button id="codex"></button></div>
         </div>
         <p id="hint"></p>
         <button class="primary" id="next">Continue</button>
