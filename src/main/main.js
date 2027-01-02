@@ -338,6 +338,7 @@ function setHistoryEnabled(on) {
 function rendererSettings() {
   return {
     position: config.ui.position,
+    reminders: config.ui.reminders,
     volume: config.ui.volume,
     accent: config.ui.accent,
     sound: config.ui.sound,
@@ -717,6 +718,10 @@ function settingsState() {
     installed: status.installed, claude: status.claude, codex: status.codex,
     keys: keyLabel(ui.allowKey) + ' allow, ' + keyLabel(ui.denyKey) + ' deny',
     options: {
+      reminders: {
+        off: 'Off', quiet: 'Highlight after 30 sec', once: 'Highlight + chime at 2 min',
+        twice: 'Highlight + chimes at 2 and 5 min',
+      },
       position: POSITION_LABELS,
       theme: THEME_LABELS,
       finishedAfterSec: [...new Set([...FINISHED_AFTER, ui.finishedAfterSec])].map((sec) => [
@@ -748,6 +753,9 @@ async function changeSetting(key, value) {
       break;
     case 'login':
       if (supportsLogin && typeof value === 'boolean') app.setLoginItemSettings({ openAtLogin: value });
+      break;
+    case 'reminders':
+      if (['off', 'quiet', 'once', 'twice'].includes(value)) setUi({ reminders: value });
       break;
     case 'volume':
       if (Number.isInteger(value) && value >= 0 && value <= 100) setUi({ volume: value });

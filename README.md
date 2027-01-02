@@ -417,6 +417,7 @@ It keeps the latest 5,000 entries.
 Open **Settings** from Nod's tray icon. Changes save automatically.
 
 - **Cards** shows a sample card. Choose a theme, position and accent color, or click **Default** to reset the accent. Nod adjusts the shade for contrast. Cards ease in and out, following your system's reduced motion preference.
+- **Smart reminders** in Settings → Cards can highlight a waiting request after 30 seconds and chime at 2 minutes or at both 2 and 5 minutes. Off by default. Sound Off keeps highlights silent.
 - **Sound** includes a volume slider for all cards. Use **Preview** to hear the selected request sound at that volume.
 - **General** includes keyboard shortcuts, rule notifications and startup where supported. Manage history in **History & rules**.
 - **Setup guide** opens automatically on first run. Choose an installed agent, confirm the connection and try a demo. You can skip connecting and return here later.

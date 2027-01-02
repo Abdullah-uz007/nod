@@ -82,7 +82,7 @@ for (const button of pages) {
     request('read');
   };
 }
-for (const id of ['theme', 'position', 'accent', 'volume', 'soundChoice', 'finishedAfterSec']) {
+for (const id of ['theme', 'position', 'accent', 'reminders', 'volume', 'soundChoice', 'finishedAfterSec']) {
   $(id).onchange = () => {
     let value = $(id).value;
     if (id === 'volume') value = Number(value);

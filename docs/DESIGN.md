@@ -396,6 +396,8 @@ Nod Wrapped renders those counters to a local 1080 × 1350 canvas. Save PNG open
 
 ## UX spec
 
+**Smart reminders.** The renderer schedules only future reminders for the front request from its original receipt time. State changes cancel old timers. Finished cards, captures, expired requests and missed reminders after sleep stay quiet. The optional chime uses the normal volume and mute controls. No reminder changes a deadline or sends a decision.
+
 **Settings window.** The tray opens a single sandboxed window with Cards, Sound, General, Insights, Setup guide and About Nod pages. Only its main frame can invoke the preferences handler. The main process validates changes and returns UI preferences and agent status without the server token. On first run the guide opens automatically. Connection buttons reuse the existing agent confirmation dialogs, and the demo is optional.
 
 **Personalization.** Volume defaults to 100 percent and scales the final Web Audio output for previews, clips and built-in chimes. The color picker stores a six-digit hex accent. The preview and card share light and dark contrast adjustments. Warning colors retain their meaning. A card enters from its configured edge over 360 ms and fades back over 220 ms. Reduced motion uses a fade.

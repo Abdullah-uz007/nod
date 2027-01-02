@@ -582,6 +582,21 @@
     api.shown(top.id);
   }
 
+  let cancelReminders = () => {};
+
+  function updateReminders() {
+    cancelReminders();
+    const card = cards[0];
+    const node = stack.querySelector('.card');
+    if (!node || settings.capture) return;
+    cancelReminders = scheduleReminders(card, settings.reminders, (sound) => {
+      if (busy || !node.isConnected || shownId !== card.id) return;
+      node.classList.add('reminding');
+      setTimeout(() => node.classList.remove('reminding'), 3000);
+      if (sound) chime('reminder');
+    });
+  }
+
   function applyState(state) {
     if (!state) return;
     settings = { ...settings, ...(state.settings || {}) };
@@ -604,6 +619,7 @@
     for (const id of [...seen]) if (!next.some((c) => c.id === id)) seen.delete(id);
     cards = next;
     render();
+    updateReminders();
     if (fresh.length && !settings.capture) {
       const c = fresh[fresh.length - 1];
       const done = c.kind === 'finished';
@@ -684,6 +700,7 @@
 
   // Frequency and start of each note.
   const CHIMES = {
+    reminder: [[740, 0]],
     request: [
       [880, 0],
       [1318.5, 0.085],
