@@ -1819,7 +1819,8 @@ body.from-top:has(.card, .toast) .stopped {
   flex-direction: column;
   justify-content: center;
   align-self: center;
-  width: var(--pill-width);
+  min-width: var(--pill-width);
+  width: max-content;
   height: var(--pill-height);
   padding: 0 11px;
   white-space: nowrap;

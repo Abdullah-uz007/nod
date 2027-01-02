@@ -613,7 +613,7 @@ async function main() {
       assert.ok(await cdp.eval(`(() => {
         const pill = document.querySelector('#island');
         const bar = pill.querySelector('.island-bar');
-        return pill.offsetWidth <= 150 && pill.offsetHeight <= 36 && bar.scrollWidth <= bar.clientWidth;
+        return pill.offsetWidth >= 150 && pill.offsetWidth <= 168 && pill.offsetHeight <= 36 && bar.scrollWidth <= bar.clientWidth;
       })()`), 'the compact pill fits the Focus mode label');
       const moveIsland = (x, y) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
       await moveIsland(0, 0);
